@@ -12,7 +12,7 @@ function tempDir(prefix) {
 }
 
 function writeSQLiteHeader(file) {
-  fs.writeFileSync(file, Buffer.from('SQLite format 3\\0', 'utf8'));
+  fs.writeFileSync(file, Buffer.from('SQLite format 3\0', 'utf8'));
 }
 
 test('production refuses to start when the expected database is missing', () => {

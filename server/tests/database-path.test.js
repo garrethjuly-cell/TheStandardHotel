@@ -38,7 +38,7 @@ test('production rejects a non-SQLite file rather than opening it as a database'
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'standard-hotel-db-'));
   const databasePath = path.join(dir, 'hotel.db');
   try {
-    fs.writeFileSync(databasePath, 'not a database');
+    fs.writeFileSync(databasePath, 'not a database file');
     assert.throws(
       () => resolveDatabasePath({ NODE_ENV: 'production', DATABASE_PATH: databasePath }),
       /invalid SQLite database header/

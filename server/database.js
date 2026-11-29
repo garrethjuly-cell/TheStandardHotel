@@ -11,6 +11,23 @@ if (process.env.NODE_ENV !== 'production') {
 }
 const db = new Database(databasePath);
 
+// A valid SQLite header alone is not sufficient: an empty SQLite file can be
+// opened successfully. Production must contain the established hotel schema
+// before any CREATE TABLE, ALTER TABLE, or seed statement below may run.
+if (process.env.NODE_ENV === 'production') {
+  const existingTables = new Set(
+    db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name)
+  );
+  const requiredTables = ['staff', 'rooms', 'enquiries', 'audit_log'];
+  const missingTables = requiredTables.filter(name => !existingTables.has(name));
+  if (missingTables.length) {
+    db.close();
+    throw new Error(
+      `Production database at ${databasePath} is missing required existing tables: ${missingTables.join(', ')}. Refusing to initialize or migrate a blank/incomplete database.`
+    );
+  }
+}
+
 const roomsTableBeforeInit = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='rooms'").get();
 const roomsColumnsBeforeInit = roomsTableBeforeInit ? db.prepare('PRAGMA table_info(rooms)').all().map(column => column.name) : [];
 const needsInventoryMigration = Boolean(roomsTableBeforeInit && !roomsColumnsBeforeInit.includes('inventory_count'));

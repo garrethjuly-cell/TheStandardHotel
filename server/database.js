@@ -1,6 +1,7 @@
 const Database = require('./sqlite-adapter');
 const path = require('path');
 const { resolveDatabasePath } = require('./database-path');
+const { validateExistingSchema } = require('./database-schema');
 
 // In production this path must already exist on the mounted persistent volume.
 // database-path.js validates the SQLite header before DatabaseSync can open it,
@@ -11,29 +12,27 @@ if (process.env.NODE_ENV !== 'production') {
 }
 const db = new Database(databasePath);
 
-// A valid SQLite header alone is not sufficient: an empty SQLite file can be
-// opened successfully. Production must contain the established hotel schema
-// before any CREATE TABLE, ALTER TABLE, or seed statement below may run.
+// Production must use the complete pre-existing hotel schema. This validation is
+// read-only and happens before any startup DDL, migration, seed or journal-mode
+// change. Production never auto-initializes or upgrades a database.
 if (process.env.NODE_ENV === 'production') {
-  const existingTables = new Set(
-    db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name)
-  );
-  const requiredTables = ['staff', 'rooms', 'enquiries', 'audit_log'];
-  const missingTables = requiredTables.filter(name => !existingTables.has(name));
-  if (missingTables.length) {
+  try {
+    validateExistingSchema(db);
+  } catch (error) {
     db.close();
-    throw new Error(
-      `Production database at ${databasePath} is missing required existing tables: ${missingTables.join(', ')}. Refusing to initialize or migrate a blank/incomplete database.`
-    );
+    throw error;
   }
 }
 
-const roomsTableBeforeInit = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='rooms'").get();
+// This is connection-local and does not alter the database schema or contents.
+db.pragma('foreign_keys = ON');
+
+if (process.env.NODE_ENV !== 'production') {
+  const roomsTableBeforeInit = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='rooms'").get();
 const roomsColumnsBeforeInit = roomsTableBeforeInit ? db.prepare('PRAGMA table_info(rooms)').all().map(column => column.name) : [];
 const needsInventoryMigration = Boolean(roomsTableBeforeInit && !roomsColumnsBeforeInit.includes('inventory_count'));
 
 db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS staff (
@@ -214,5 +213,7 @@ const seedAddon = db.prepare(`INSERT OR IGNORE INTO addons (id, name, price, act
   ['late', 'Late check-out', 30],
   ['celebration', 'Celebration setup', 55]
 ].forEach(addon => seedAddon.run(...addon));
+
+}
 
 module.exports = db;

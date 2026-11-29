@@ -47,6 +47,7 @@ function extractMessage(data) {
 }
 
 function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
+  if (process.env.NODE_ENV !== 'production') {
   // Idempotent schema setup: preserves all existing hotel, staff and enquiry rows.
   db.exec(`
     CREATE TABLE IF NOT EXISTS enquiries (
@@ -86,6 +87,7 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
     CREATE INDEX IF NOT EXISTS idx_enquiry_devices_staff ON enquiry_devices(staff_id, active);
   `);
   applyEnquiryAccountabilityMigration(db);
+  }
 
   app.post('/webhook/whatsapp', async (req, res) => {
     res.set('Cache-Control', 'no-store');

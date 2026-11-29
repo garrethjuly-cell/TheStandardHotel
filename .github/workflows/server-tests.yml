@@ -1,0 +1,39 @@
+name: Server tests
+
+on:
+  push:
+    branches:
+      - railway-sqlite-migration
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  server-tests:
+    name: Complete server npm test suite
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the exact triggering commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install locked server dependencies
+        run: npm ci
+        working-directory: server
+
+      - name: Run the complete server test suite
+        run: npm test
+        working-directory: server

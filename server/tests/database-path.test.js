@@ -24,7 +24,7 @@ test('production accepts an existing SQLite database file on the volume', () => 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'standard-hotel-db-'));
   const databasePath = path.join(dir, 'hotel.db');
   try {
-    fs.writeFileSync(databasePath, Buffer.from('SQLite format 3\\0', 'utf8'));
+    fs.writeFileSync(databasePath, Buffer.from('SQLite format 3\0', 'utf8'));
     assert.equal(
       resolveDatabasePath({ NODE_ENV: 'production', RAILWAY_VOLUME_MOUNT_PATH: dir }),
       databasePath

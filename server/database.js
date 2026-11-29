@@ -12,7 +12,7 @@ if (process.env.NODE_ENV !== 'production') {
   require('fs').mkdirSync(path.dirname(databasePath), { recursive: true });
 }
 const databaseOpenTarget = process.env.NODE_ENV === 'production'
-  ? `${pathToFileURL(databasePath).href}?mode=rw`
+  ? `${pathToFileURL(databasePath).href.replace(/^file:\/\/\//, 'file:/')}?mode=rw`
   : databasePath;
 const db = new Database(databaseOpenTarget);
 

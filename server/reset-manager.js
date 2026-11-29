@@ -71,6 +71,7 @@ const DEFAULT_PERMISSIONS = {
 };
 
 function installResetManager(app, db, requireAuth, writeAudit, options = {}) {
+  if (process.env.NODE_ENV !== 'production') {
   db.exec(`
     CREATE TABLE IF NOT EXISTS reset_role_permissions (
       role TEXT NOT NULL,
@@ -99,6 +100,7 @@ function installResetManager(app, db, requireAuth, writeAudit, options = {}) {
     for (const category of CATEGORIES) {
       seed.run(role, category.key, DEFAULT_PERMISSIONS[role].has(category.key) ? 1 : 0);
     }
+  }
   }
 
   const previews = new Map();

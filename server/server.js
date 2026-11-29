@@ -67,7 +67,12 @@ app.use((req, res, next) => {
 
 // Never expose backend source or environment files through static hosting.
 app.use('/server', (req, res) => res.sendStatus(404));
-app.use(express.static(siteRoot, { dotfiles: 'ignore' }));
+// The existing combined deployment keeps serving the website by default.
+// Set SERVE_FRONTEND=false on a dedicated Railway API service so frontend
+// hosting and backend runtime can be deployed and scaled independently.
+if (process.env.SERVE_FRONTEND !== 'false') {
+  app.use(express.static(siteRoot, { dotfiles: 'ignore' }));
+}
 
 app.get('/healthz', (req, res) => {
   try {

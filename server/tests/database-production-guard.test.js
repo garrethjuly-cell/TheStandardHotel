@@ -7,31 +7,73 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
+const { createRequiredSchema } = require('./database-schema-fixture');
+
+function tempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'standard-hotel-prod-db-'));
+}
+
+function runProductionDatabase(databasePath, volumePath) {
+  return spawnSync(process.execPath, ['-e', "const db = require('./database'); db.close();"], {
+    cwd: path.resolve(__dirname, '..'),
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      NODE_ENV: 'production',
+      RAILWAY_VOLUME_MOUNT_PATH: volumePath,
+      DATABASE_PATH: databasePath
+    }
+  });
+}
 
 test('production refuses an existing but empty SQLite file without initializing it', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'standard-hotel-prod-db-'));
-  const databasePath = path.join(dir, 'hotel.db');
+  const volume = tempDir();
+  const databasePath = path.join(volume, 'hotel.db');
   const db = new DatabaseSync(databasePath);
-  // Force SQLite to write a valid database header/page, then remove the only
-  // table. A freshly-created, untouched SQLite file can be zero bytes, which
-  // exercises the missing-file/invalid-file guard instead of the schema guard.
   db.exec('CREATE TABLE fixture_to_remove (id INTEGER PRIMARY KEY); DROP TABLE fixture_to_remove;');
   db.close();
 
   try {
-    const result = spawnSync(process.execPath, ['-e', "require('./database')"], {
-      cwd: path.resolve(__dirname, '..'),
-      encoding: 'utf8',
-      env: { ...process.env, NODE_ENV: 'production', DATABASE_PATH: databasePath }
-    });
+    const result = runProductionDatabase(databasePath, volume);
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /missing required existing tables/);
+    assert.match(result.stderr, /missing table staff/);
 
-    const check = new DatabaseSync(databasePath);
+    const check = new DatabaseSync(databasePath, { readOnly: true });
     const tables = check.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
     check.close();
     assert.deepEqual(tables, []);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(volume, { recursive: true, force: true });
+  }
+});
+
+test('production opens a complete schema without creating tables, migrating, or seeding rows', () => {
+  const volume = tempDir();
+  const databasePath = path.join(volume, 'hotel.db');
+  const db = new DatabaseSync(databasePath);
+  createRequiredSchema(db);
+  const schemaBefore = db.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all();
+  const rowCountsBefore = Object.keys(require('../database-schema').REQUIRED_SCHEMA).map(table => ({
+    table,
+    count: db.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get().count
+  }));
+  db.close();
+
+  try {
+    const result = runProductionDatabase(databasePath, volume);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+
+    const check = new DatabaseSync(databasePath, { readOnly: true });
+    const schemaAfter = check.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all();
+    const rowCountsAfter = Object.keys(require('../database-schema').REQUIRED_SCHEMA).map(table => ({
+      table,
+      count: check.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get().count
+    }));
+    check.close();
+
+    assert.deepEqual(schemaAfter, schemaBefore);
+    assert.deepEqual(rowCountsAfter, rowCountsBefore);
+  } finally {
+    fs.rmSync(volume, { recursive: true, force: true });
   }
 });

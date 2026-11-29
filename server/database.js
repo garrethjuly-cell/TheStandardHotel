@@ -1,11 +1,15 @@
 const Database = require('./sqlite-adapter');
 const path = require('path');
-const fs = require('fs');
+const { resolveDatabasePath } = require('./database-path');
 
-const dataDir = path.join(__dirname, 'data');
-fs.mkdirSync(dataDir, { recursive: true });
-
-const db = new Database(path.join(dataDir, 'hotel.db'));
+// In production this path must already exist on the mounted persistent volume.
+// database-path.js validates the SQLite header before DatabaseSync can open it,
+// preventing node:sqlite from silently creating an empty replacement database.
+const databasePath = resolveDatabasePath();
+if (process.env.NODE_ENV !== 'production') {
+  require('fs').mkdirSync(path.dirname(databasePath), { recursive: true });
+}
+const db = new Database(databasePath);
 
 const roomsTableBeforeInit = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='rooms'").get();
 const roomsColumnsBeforeInit = roomsTableBeforeInit ? db.prepare('PRAGMA table_info(rooms)').all().map(column => column.name) : [];

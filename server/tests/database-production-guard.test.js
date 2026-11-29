@@ -12,6 +12,10 @@ test('production refuses an existing but empty SQLite file without initializing 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'standard-hotel-prod-db-'));
   const databasePath = path.join(dir, 'hotel.db');
   const db = new DatabaseSync(databasePath);
+  // Force SQLite to write a valid database header/page, then remove the only
+  // table. A freshly-created, untouched SQLite file can be zero bytes, which
+  // exercises the missing-file/invalid-file guard instead of the schema guard.
+  db.exec('CREATE TABLE fixture_to_remove (id INTEGER PRIMARY KEY); DROP TABLE fixture_to_remove;');
   db.close();
 
   try {

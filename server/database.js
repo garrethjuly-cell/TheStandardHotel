@@ -1,16 +1,20 @@
 const Database = require('./sqlite-adapter');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const { resolveDatabasePath } = require('./database-path');
 const { validateExistingSchema } = require('./database-schema');
 
 // In production this path must already exist on the mounted persistent volume.
-// database-path.js validates the SQLite header before DatabaseSync can open it,
-// preventing node:sqlite from silently creating an empty replacement database.
+// The SQLite URI mode=rw flag explicitly disables SQLite's CREATE behavior, so
+// even a path disappearing between validation and open cannot become a new DB.
 const databasePath = resolveDatabasePath();
 if (process.env.NODE_ENV !== 'production') {
   require('fs').mkdirSync(path.dirname(databasePath), { recursive: true });
 }
-const db = new Database(databasePath);
+const databaseOpenTarget = process.env.NODE_ENV === 'production'
+  ? `${pathToFileURL(databasePath).href}?mode=rw`
+  : databasePath;
+const db = new Database(databaseOpenTarget);
 
 // Production must use the complete pre-existing hotel schema. This validation is
 // read-only and happens before any startup DDL, migration, seed or journal-mode

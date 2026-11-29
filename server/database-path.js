@@ -7,11 +7,8 @@ const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'utf8');
 
 function resolveDatabasePath(env = process.env, serverDir = __dirname) {
   if (env.NODE_ENV === 'production') {
-    if (!env.DATABASE_PATH) {
-      throw new Error('DATABASE_PATH must point to the existing production SQLite database. Refusing to create a new database.');
-    }
-
-    const databasePath = path.resolve(env.DATABASE_PATH);
+    const configuredPath = env.DATABASE_PATH || path.join(env.RAILWAY_VOLUME_MOUNT_PATH || '/app/data', 'hotel.db');
+    const databasePath = path.resolve(configuredPath);
     let stat;
     let fd;
     try {

@@ -34,7 +34,7 @@ test('SQLite production read-write mode does not create a missing database path'
   const missingPath = path.join(volume, 'missing.db');
   try {
     assert.throws(
-      () => new Database(`${pathToFileURL(missingPath).href}?mode=rw`),
+      () => new Database(`${pathToFileURL(missingPath).href.replace(/^file:\/\/\//, 'file:/')}?mode=rw`),
       /unable to open database file/
     );
     assert.equal(fs.existsSync(missingPath), false);

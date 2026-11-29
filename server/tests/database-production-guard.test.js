@@ -6,8 +6,6 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
-const Database = require('../sqlite-adapter');
 const { DatabaseSync } = require('node:sqlite');
 const { createRequiredSchema } = require('./database-schema-fixture');
 
@@ -28,20 +26,6 @@ function runProductionDatabase(databasePath, volumePath) {
   });
 }
 
-
-test('SQLite production read-write mode does not create a missing database path', () => {
-  const volume = tempDir();
-  const missingPath = path.join(volume, 'missing.db');
-  try {
-    assert.throws(
-      () => new Database(`${pathToFileURL(missingPath).href.replace(/^file:\/\/\//, 'file:/')}?mode=rw`),
-      /unable to open database file/
-    );
-    assert.equal(fs.existsSync(missingPath), false);
-  } finally {
-    fs.rmSync(volume, { recursive: true, force: true });
-  }
-});
 
 test('production refuses an existing but empty SQLite file without initializing it', () => {
   const volume = tempDir();

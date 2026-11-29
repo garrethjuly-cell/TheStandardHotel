@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const SQLITE_HEADER = Buffer.from('SQLite format 3\\0', 'utf8');
+const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'utf8');
 
 function isWithinDirectory(directory, file) {
   const relative = path.relative(directory, file);

@@ -2,12 +2,12 @@
 
 function normalizePhone(value) {
   if (typeof value !== 'string') return null;
-  const digits = value.trim().split('@')[0].split(':')[0].replace(/\\D/g, '');
+  const digits = value.trim().split('@')[0].split(':')[0].replace(/\D/g, '');
   return digits.length >= 8 && digits.length <= 15 ? digits : null;
 }
 
 function getEvolutionConfig(env = process.env) {
-  const baseUrl = String(env.EVOLUTION_API_URL || '').trim().replace(/\\/+$/, '');
+  const baseUrl = String(env.EVOLUTION_API_URL || '').trim().replace(/\/+$/, '');
   const apiKey = String(env.EVOLUTION_API_KEY || '').trim();
   const instance = String(env.EVOLUTION_INSTANCE || '').trim();
   if (!baseUrl || !apiKey || !instance) return null;

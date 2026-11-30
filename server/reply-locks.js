@@ -6,17 +6,36 @@ const DEVICE_ID_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
 const LOCK_LEASE_SECONDS = 45;
 
 function ensureReplyLockSchema(db) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS enquiry_reply_locks (
-      enquiry_id INTEGER PRIMARY KEY REFERENCES enquiries(id) ON DELETE CASCADE,
-      staff_id INTEGER NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
-      device_id TEXT NOT NULL,
-      lock_token TEXT NOT NULL UNIQUE,
-      expires_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-    CREATE INDEX IF NOT EXISTS idx_enquiry_reply_locks_expiry ON enquiry_reply_locks(expires_at);
-  `);
+  // Older production databases may already have this table without the token
+  // column. CREATE TABLE IF NOT EXISTS does not upgrade an existing table, so
+  // add the field in place and backfill it without rebuilding or deleting rows.
+  const existing = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='enquiry_reply_locks'").get();
+  if (!existing) {
+    db.exec(`
+      CREATE TABLE enquiry_reply_locks (
+        enquiry_id INTEGER PRIMARY KEY REFERENCES enquiries(id) ON DELETE CASCADE,
+        staff_id INTEGER NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+        device_id TEXT NOT NULL,
+        lock_token TEXT NOT NULL UNIQUE,
+        expires_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+  } else {
+    const columns = db.prepare('PRAGMA table_info(enquiry_reply_locks)').all();
+    if (!columns.some(column => column.name === 'lock_token')) {
+      db.exec('ALTER TABLE enquiry_reply_locks ADD COLUMN lock_token TEXT');
+    }
+    // Existing active locks receive fresh opaque tokens. This keeps their
+    // ownership/expiry rows intact while allowing the current API to operate.
+    const missingTokens = db.prepare("SELECT enquiry_id FROM enquiry_reply_locks WHERE lock_token IS NULL OR lock_token = ''").all();
+    const setToken = db.prepare('UPDATE enquiry_reply_locks SET lock_token=? WHERE enquiry_id=?');
+    for (const row of missingTokens) {
+      setToken.run(crypto.randomBytes(24).toString('hex'), row.enquiry_id);
+    }
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_enquiry_reply_locks_token ON enquiry_reply_locks(lock_token)');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_enquiry_reply_locks_expiry ON enquiry_reply_locks(expires_at)');
 }
 
 function getActiveReplyLock(db, enquiryId) {

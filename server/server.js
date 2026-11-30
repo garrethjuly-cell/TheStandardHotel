@@ -839,7 +839,7 @@ installResetManager(app, db, requireAuth, writeAudit);
 // Evolution API inbound WhatsApp webhook; writes into the existing enquiries and alarm system.
 installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit);
 installAndroidCompatibility(app, db, requireRole, writeAudit);
-installWhatsAppReply(app, db, requireRole, writeAudit);
+installWhatsAppReply(app, db, requireRole, writeAudit, { notifyAlarmDismissal });
 installEnquiryCleanup(app, db, requireAuth, writeAudit);
 function textField(value, max, field, { required = false } = {}) {
   if (typeof value !== 'string') throw new Error(`${field} must be text.`);

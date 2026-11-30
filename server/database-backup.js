@@ -6,7 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const Database = require('./sqlite-adapter');
 
-const SQLITE_HEADER = Buffer.from('SQLite format 3\\0', 'utf8');
+const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'utf8');
 
 function createVerifiedDatabaseBackup(db, options = {}) {
   const root = options.backupRoot || os.tmpdir();

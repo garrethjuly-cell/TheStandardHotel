@@ -60,6 +60,33 @@ async function sendEvolutionText({ phone, message, env = process.env, fetchImpl 
 }
 
 function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendEvolutionText) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS whatsapp_reply_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      enquiry_id INTEGER NOT NULL REFERENCES enquiries(id) ON DELETE CASCADE,
+      staff_id INTEGER REFERENCES staff(id) ON DELETE SET NULL,
+      staff_username TEXT NOT NULL,
+      message TEXT NOT NULL,
+      delivery_status TEXT NOT NULL CHECK(delivery_status IN ('sent', 'handoff')),
+      delivery_provider TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_reply_messages_enquiry
+      ON whatsapp_reply_messages(enquiry_id, delivery_status, id DESC);
+  `);
+  function saveReply(enquiryId, staff, message, deliveryStatus, provider) {
+    try {
+      db.prepare(`
+        INSERT INTO whatsapp_reply_messages
+          (enquiry_id, staff_id, staff_username, message, delivery_status, delivery_provider)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(enquiryId, staff.id, staff.username, message, deliveryStatus, provider);
+      return true;
+    } catch (error) {
+      console.error('[WhatsApp reply] Reply-history persistence failed:', error.message);
+      return false;
+    }
+  }
   app.post(
     '/api/staff/enquiries/:id/reply',
     requireRole('developer', 'administrator', 'reception'),
@@ -87,6 +114,7 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
 
         const delivery = await sendText({ phone, message });
         if (delivery.sent) {
+          const historySaved = saveReply(id, req.session.staff, message, 'sent', 'evolution_api');
           try {
             writeAudit(req.session.staff.id, 'enquiry.whatsapp_reply_sent', 'enquiry', id, {
               channel: 'evolution_api', message_length: message.length
@@ -94,12 +122,13 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
           } catch (auditError) {
             console.error('[WhatsApp reply] Audit write failed:', auditError.message);
           }
-          return res.json({ success: true, sent: true, delivery: 'evolution_api' });
+          return res.json({ success: true, sent: true, delivery: 'evolution_api', history_saved: historySaved });
         }
 
         if (!delivery.fallbackUrl) {
           return res.status(422).json({ success: false, error: delivery.reason || 'No valid WhatsApp contact is available.' });
         }
+        const historySaved = saveReply(id, req.session.staff, message, 'handoff', 'whatsapp_app_fallback');
         try {
           writeAudit(req.session.staff.id, 'enquiry.whatsapp_reply_handoff', 'enquiry', id, {
             channel: 'whatsapp_app_fallback', message_length: message.length
@@ -112,7 +141,8 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
           sent: false,
           delivery: 'whatsapp_app_fallback',
           fallback_url: delivery.fallbackUrl,
-          message: 'Evolution delivery was unavailable. Continue in WhatsApp and tap Send.'
+          message: 'Evolution delivery was unavailable. Continue in WhatsApp and tap Send.',
+          history_saved: historySaved
         });
       } catch (error) {
         console.error('[WhatsApp reply] Failed:', error.code || error.message);

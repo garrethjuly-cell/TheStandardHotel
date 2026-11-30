@@ -30,6 +30,9 @@ function ensureClientIdentitySchema(db) {
     CREATE INDEX IF NOT EXISTS idx_clients_display_name ON clients(display_name);
   `);
   ensureColumn(db, 'enquiries', 'client_id', 'TEXT');
+  ensureColumn(db, 'enquiries', 'whatsapp_message_timestamp', 'INTEGER');
+  ensureColumn(db, 'enquiries', 'whatsapp_message_at', 'TEXT');
+  ensureColumn(db, 'enquiries', 'whatsapp_message_at_harare', 'TEXT');
 }
 
 function findOrCreateClient(db, phone, displayName = null, seenAt = null) {

@@ -168,7 +168,9 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, options = {}) {
 
         const enquiry = db.prepare('SELECT id, message, status, source, created_at, sender_name, sender_phone, sender_jid FROM enquiries WHERE id = ?').get(id);
         if (!enquiry) return res.status(404).json({ success: false, error: 'Enquiry not found.' });
-        if (enquiry.source !== 'whatsapp_business') return res.status(422).json({ success: false, error: 'Replies are available only for WhatsApp enquiries.' });
+        const replyableSource = enquiry.source === 'whatsapp_business' ||
+          (enquiry.source === 'website' && Boolean(normalizeWhatsAppPhone(enquiry.sender_phone || '')));
+        if (!replyableSource) return res.status(422).json({ success: false, error: 'Replies require a WhatsApp enquiry or a website enquiry with a valid guest phone number.' });
         if (enquiry.status === 'resolved') return res.status(409).json({ success: false, error: 'This enquiry is already resolved.' });
         const phone = normalizeWhatsAppPhone(enquiry.sender_phone || '');
         if (!phone) return res.status(422).json({ success: false, error: 'This enquiry has no valid WhatsApp phone number. The reply cannot be addressed.' });

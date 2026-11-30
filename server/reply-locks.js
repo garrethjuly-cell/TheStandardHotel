@@ -97,9 +97,12 @@ function installReplyLockRoutes(app, db, requireRole) {
       if (!['acquire', 'renew', 'release'].includes(action)) return res.status(400).json({ success: false, error: 'Unsupported reply lock action.' });
       try {
         if (!isRegisteredDevice(db, req.session.staff.id, deviceId)) return res.status(403).json({ success: false, error: 'This device is not registered to your staff account.' });
-        const enquiry = db.prepare("SELECT id, source, status FROM enquiries WHERE id=?").get(id);
+        const enquiry = db.prepare("SELECT id, source, status, sender_phone FROM enquiries WHERE id=?").get(id);
         if (!enquiry) return res.status(404).json({ success: false, error: 'Enquiry not found.' });
-        if (enquiry.source !== 'whatsapp_business' || enquiry.status === 'resolved') return res.status(409).json({ success: false, error: 'This enquiry cannot be locked for a WhatsApp reply.' });
+        const phoneDigits = String(enquiry.sender_phone || '').replace(/\\D/g, '');
+        const replyableSource = enquiry.source === 'whatsapp_business' ||
+          (enquiry.source === 'website' && phoneDigits.length >= 8 && phoneDigits.length <= 15);
+        if (!replyableSource || enquiry.status === 'resolved') return res.status(409).json({ success: false, error: 'This enquiry cannot be locked for a WhatsApp reply. A valid guest phone number is required.' });
 
         const result = db.transaction(() => {
           const current = getActiveReplyLock(db, id);

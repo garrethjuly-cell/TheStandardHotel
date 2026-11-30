@@ -1601,6 +1601,9 @@ app.post('/api/public/enquiries', enquiryPublicRateLimit, async (req, res) => {
   }
 
   const cleanMessage = message.trim();
+  const rawPhone = typeof req.body?.sender_phone === 'string' ? req.body.sender_phone.trim() : '';
+  const phoneDigits = rawPhone.replace(/\\D/g, '');
+  const senderPhone = phoneDigits.length >= 8 && phoneDigits.length <= 15 ? phoneDigits : null;
 
   if (!cleanMessage || cleanMessage.length > 2000) {
     return res.status(400).json({
@@ -1608,13 +1611,16 @@ app.post('/api/public/enquiries', enquiryPublicRateLimit, async (req, res) => {
       error: 'Your message must contain between 1 and 2000 characters.'
     });
   }
+  if (rawPhone && !senderPhone) {
+    return res.status(400).json({ success: false, error: 'Please enter a valid phone number.' });
+  }
 
   try {
     const createEnquiry = db.transaction(() => {
       const result = db.prepare(`
-        INSERT INTO enquiries (message, status, source)
-        VALUES (?, 'new', 'website')
-      `).run(cleanMessage);
+        INSERT INTO enquiries (message, sender_phone, status, source)
+        VALUES (?, ?, 'new', 'website')
+      `).run(cleanMessage, senderPhone);
 
       const enquiryId = Number(result.lastInsertRowid);
 

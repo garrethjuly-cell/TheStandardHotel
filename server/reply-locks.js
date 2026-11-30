@@ -30,6 +30,10 @@ function getActiveReplyLock(db, enquiryId) {
   return row || null;
 }
 
+function isRegisteredDevice(db, staffId, deviceId) {
+  return Boolean(db.prepare('SELECT 1 FROM enquiry_devices WHERE device_id=? AND staff_id=? AND active=1').get(deviceId, staffId));
+}
+
 function installReplyLockRoutes(app, db, requireRole) {
   ensureReplyLockSchema(db);
 
@@ -42,6 +46,7 @@ function installReplyLockRoutes(app, db, requireRole) {
       const deviceId = String(req.query.device_id || '');
       if (!DEVICE_ID_PATTERN.test(deviceId)) return res.status(400).json({ success: false, error: 'A valid registered device ID is required.' });
       try {
+        if (!isRegisteredDevice(db, req.session.staff.id, deviceId)) return res.status(403).json({ success: false, error: 'This device is not registered to your staff account.' });
         const lock = getActiveReplyLock(db, id);
         if (!lock) return res.json({ success: true, locked: false });
         const ownedByYou = Number(lock.staff_id) === Number(req.session.staff.id) && lock.device_id === deviceId;
@@ -72,6 +77,7 @@ function installReplyLockRoutes(app, db, requireRole) {
       if (!DEVICE_ID_PATTERN.test(deviceId)) return res.status(400).json({ success: false, error: 'A valid registered device ID is required.' });
       if (!['acquire', 'renew', 'release'].includes(action)) return res.status(400).json({ success: false, error: 'Unsupported reply lock action.' });
       try {
+        if (!isRegisteredDevice(db, req.session.staff.id, deviceId)) return res.status(403).json({ success: false, error: 'This device is not registered to your staff account.' });
         const enquiry = db.prepare("SELECT id, source, status FROM enquiries WHERE id=?").get(id);
         if (!enquiry) return res.status(404).json({ success: false, error: 'Enquiry not found.' });
         if (enquiry.source !== 'whatsapp_business' || enquiry.status === 'resolved') return res.status(409).json({ success: false, error: 'This enquiry cannot be locked for a WhatsApp reply.' });
@@ -121,4 +127,4 @@ function installReplyLockRoutes(app, db, requireRole) {
   );
 }
 
-module.exports = { LOCK_LEASE_SECONDS, ensureReplyLockSchema, getActiveReplyLock, installReplyLockRoutes };
+module.exports = { LOCK_LEASE_SECONDS, ensureReplyLockSchema, getActiveReplyLock, installReplyLockRoutes, isRegisteredDevice };

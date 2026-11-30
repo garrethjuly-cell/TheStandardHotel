@@ -6,6 +6,9 @@ const path = require('path');
 
 if (process.env.NODE_ENV === 'production') {
   const volumePath = process.env.RAILWAY_VOLUME_MOUNT_PATH || '/app/data';
+  // Railway does not guarantee this variable is injected automatically; set the
+  // confirmed mount path so database-path.js can validate the existing file.
+  process.env.RAILWAY_VOLUME_MOUNT_PATH = volumePath;
   process.env.DATABASE_PATH = process.env.DATABASE_PATH || path.join(volumePath, 'hotel.db');
 }
 

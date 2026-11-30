@@ -12,7 +12,7 @@ const { verifyPassword, hashPassword } = require('./auth-security');
 const { sendEnquiryNotifications, sendEnquiryAlarmControl } = require('./push-notifications');
 const { installResetManager } = require('./reset-manager');
 const { installEnquiryCleanup } = require('./enquiry-cleanup');
-const { DEVICE_ID_PATTERN, DeviceRegistrationError, getDeviceAlarmState, updateEnquiryStatus, dismissDeviceAlarm } = require('./enquiry-alarm-service');
+const { DEVICE_ID_PATTERN, DeviceRegistrationError, getDeviceAlarmState, updateEnquiryStatus, dismissDeviceAlarm, dismissAllDeviceAlarms } = require('./enquiry-alarm-service');
 const { installWhatsAppWebhook } = require('./whatsapp-webhook');
 const { installWhatsAppReply } = require('./whatsapp-reply');
 
@@ -2034,6 +2034,39 @@ app.post(
       }
       console.error('Enquiry alarm dismissal failed:', error.message);
       return res.status(500).json({ success: false, error: 'Unable to dismiss this device alarm.' });
+    }
+  }
+);
+
+
+
+// Dismiss all outstanding alarms on this device only. This does not alter
+// enquiry status or alarms registered to any other staff device.
+app.post(
+  '/api/staff/enquiries/dismiss-all-alarms',
+  requireRole('developer', 'administrator', 'reception'),
+  (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const deviceId = req.body && req.body.device_id;
+    if (typeof deviceId !== 'string' || !DEVICE_ID_PATTERN.test(deviceId)) {
+      return res.status(400).json({ success: false, error: 'Invalid device ID.' });
+    }
+    try {
+      const result = dismissAllDeviceAlarms(
+        db, writeAudit, req.session.staff.id, deviceId, req.session.staff.username
+      );
+      for (const enquiryId of result.affectedEnquiryIds) {
+        notifyAlarmDismissal(enquiryId, result.affectedDeviceIds, 'dismissed').catch(error =>
+          console.error('[FCM] Alarm-control delivery failed:', error.code || error.message)
+        );
+      }
+      return res.json({ success: true, ...result });
+    } catch (error) {
+      if (error instanceof DeviceRegistrationError) {
+        return res.status(403).json({ success: false, error: error.message, code: 'DEVICE_NOT_REGISTERED' });
+      }
+      console.error('Bulk device alarm dismissal failed:', error.message);
+      return res.status(500).json({ success: false, error: 'Unable to dismiss this device alarms.' });
     }
   }
 );

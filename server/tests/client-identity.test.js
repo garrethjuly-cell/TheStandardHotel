@@ -50,27 +50,30 @@ test('backfills deterministic SHR IDs once per normalized phone and retains them
   db.close();
 });
 
-test('adds display_name to an existing legacy clients table without replacing its records', () => {
+test('repairs a legacy clients table in place and preserves its existing row', () => {
   const db = database();
   db.exec(`
     CREATE TABLE clients (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      client_id TEXT NOT NULL UNIQUE,
-      phone_normalized TEXT NOT NULL UNIQUE,
-      phone_display TEXT NOT NULL,
-      first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      phone_number TEXT,
+      name TEXT,
+      created_at TEXT
     );
-    INSERT INTO clients(client_id,phone_normalized,phone_display)
-      VALUES('SHR-LEGACY','263779999999','+263779999999');
+    INSERT INTO clients(phone_number,name,created_at)
+      VALUES('263779999999','Existing Guest','2025-01-01 10:00:00');
   `);
   const result = applyClientIdentityMigration(db);
   assert.equal(result.clients, 3);
-  assert.equal(db.prepare('SELECT client_id FROM clients WHERE phone_normalized=?').get('263779999999').client_id, 'SHR-LEGACY');
-  assert.equal(db.prepare('SELECT display_name FROM clients WHERE client_id=?').get('SHR-LEGACY').display_name, null);
+  const legacy = db.prepare('SELECT client_id,phone_normalized,phone_display,display_name,created_at FROM clients WHERE id=1').get();
+  assert.deepEqual(legacy, {
+    client_id: 'SHR-1',
+    phone_normalized: '263779999999',
+    phone_display: '+263779999999',
+    display_name: 'Existing Guest',
+    created_at: '2025-01-01 10:00:00'
+  });
   assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=1').get().client_id, 'SHR-2');
+  assert.equal(applyClientIdentityMigration(db).clients, 3);
   db.close();
 });
 

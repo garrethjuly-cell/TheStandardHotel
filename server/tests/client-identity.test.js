@@ -92,7 +92,8 @@ test('preserves legacy integer enquiry client foreign keys', () => {
     UPDATE enquiries SET client_id=7 WHERE id=1;
   `);
   applyClientIdentityMigration(db);
-  assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=1').get().client_id, '1');
+  assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=1').get().client_id, 7);
+  assert.equal(db.prepare('SELECT client_id FROM clients WHERE id=7').get().client_id, 'SHR-1');
   db.close();
 });
 

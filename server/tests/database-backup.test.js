@@ -21,7 +21,7 @@ test('VACUUM INTO creates a private, integrity-checked snapshot and leaves sourc
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM sample').get().count, 1);
   const copy = new Database(backup.filePath);
   assert.equal(copy.prepare('SELECT value FROM sample').get().value, 'preserved');
-  assert.deepEqual(copy.prepare('PRAGMA integrity_check').all(), [{ integrity_check: 'ok' }]);
+  assert.equal(copy.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
   copy.close();
   backup.cleanup();
   assert.equal(fs.existsSync(backup.filePath), false);

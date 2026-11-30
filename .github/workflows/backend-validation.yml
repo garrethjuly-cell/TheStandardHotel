@@ -6,6 +6,7 @@ on:
       - production-sqlite-backup
       - android-api-integration
       - android-api-integration-with-sqlite-backup
+      - android-sqlite-clean-integration
   pull_request:
     branches:
       - main

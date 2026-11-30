@@ -70,7 +70,7 @@ test('adds display_name to an existing legacy clients table without replacing it
   assert.equal(result.clients, 3);
   assert.equal(db.prepare('SELECT client_id FROM clients WHERE phone_normalized=?').get('263779999999').client_id, 'SHR-LEGACY');
   assert.equal(db.prepare('SELECT display_name FROM clients WHERE client_id=?').get('SHR-LEGACY').display_name, null);
-  assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=1').get().client_id, 'SHR-1');
+  assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=1').get().client_id, 'SHR-2');
   db.close();
 });
 

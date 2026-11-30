@@ -5,7 +5,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const express = require('express');
 const Database = require('../sqlite-adapter');
 const { createVerifiedDatabaseBackup, installDatabaseBackupRoute } = require('../database-backup');
 
@@ -13,6 +12,7 @@ test('VACUUM INTO creates a private, integrity-checked snapshot and leaves sourc
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hotel-db-backup-test-'));
   const sourcePath = path.join(root, 'source.sqlite');
   const db = new Database(sourcePath);
+  db.pragma('journal_mode = WAL');
   db.exec("CREATE TABLE sample(value TEXT); INSERT INTO sample VALUES ('preserved');");
   const backup = createVerifiedDatabaseBackup(db, { backupRoot: root });
   const stat = fs.statSync(backup.filePath);

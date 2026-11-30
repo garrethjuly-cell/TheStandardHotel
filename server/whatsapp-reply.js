@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { ensureReplyLockSchema, getActiveReplyLock, installReplyLockRoutes } = require('./reply-locks');
 
 function normalizeWhatsAppPhone(value) {
   if (typeof value !== 'string') return null;
@@ -59,6 +60,8 @@ async function sendEvolutionText({ phone, message, env = process.env, fetchImpl 
 
 function installWhatsAppReply(app, db, requireRole, writeAudit, options = {}) {
   const sendText = options.sendText || sendEvolutionText;
+  ensureReplyLockSchema(db);
+  installReplyLockRoutes(app, db, requireRole);
   const notifyAlarmDismissal = options.notifyAlarmDismissal || (() => Promise.resolve());
 
   db.exec(`
@@ -170,15 +173,26 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, options = {}) {
         const phone = normalizeWhatsAppPhone(enquiry.sender_phone || '');
         if (!phone) return res.status(422).json({ success: false, error: 'This enquiry has no valid WhatsApp phone number. The reply cannot be addressed.' });
 
-        try {
-          db.prepare(`INSERT INTO whatsapp_reply_attempts(idempotency_key,enquiry_id,staff_id,request_hash,state) VALUES(?,?,?,?, 'sending')`)
-            .run(idempotencyKey, id, req.session.staff.id, requestHash);
-        } catch (error) {
-          if (String(error.code || '').includes('SQLITE_CONSTRAINT')) {
-            return res.status(409).json({ success: false, error: 'Another staff member is already replying to this enquiry.', code: 'REPLY_IN_PROGRESS' });
+        const claim = db.transaction(() => {
+          const activeLock = getActiveReplyLock(db, id);
+          const suppliedLockToken = typeof req.body?.lock_token === 'string' ? req.body.lock_token : '';
+          const suppliedDeviceId = typeof req.body?.device_id === 'string' ? req.body.device_id : '';
+          if (activeLock && !(Number(activeLock.staff_id) === Number(req.session.staff.id) &&
+              activeLock.device_id === suppliedDeviceId && activeLock.lock_token === suppliedLockToken)) {
+            return { blocked: true, locked_by_username: activeLock.staff_username || 'Another staff member', expires_at: activeLock.expires_at };
           }
-          throw error;
-        }
+          try {
+            db.prepare(`INSERT INTO whatsapp_reply_attempts(idempotency_key,enquiry_id,staff_id,request_hash,state) VALUES(?,?,?,?, 'sending')`)
+              .run(idempotencyKey, id, req.session.staff.id, requestHash);
+          } catch (error) {
+            if (String(error.code || '').includes('SQLITE_CONSTRAINT')) return { inProgress: true };
+            throw error;
+          }
+          if (activeLock) db.prepare('DELETE FROM enquiry_reply_locks WHERE enquiry_id=? AND lock_token=?').run(id, activeLock.lock_token);
+          return { claimed: true };
+        }).immediate();
+        if (claim.blocked) return res.status(409).json({ success: false, error: 'Another staff member is currently composing a reply.', code: 'REPLY_LOCKED', locked_by_username: claim.locked_by_username, expires_at: claim.expires_at });
+        if (claim.inProgress) return res.status(409).json({ success: false, error: 'Another staff member is already replying to this enquiry.', code: 'REPLY_IN_PROGRESS' });
 
         const delivery = await sendText({ phone, message });
         if (delivery.ambiguous) {

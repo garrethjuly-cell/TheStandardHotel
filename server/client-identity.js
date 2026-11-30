@@ -38,19 +38,10 @@ function findOrCreateClient(db, phone, displayName = null, seenAt = null) {
   const timestamp = typeof seenAt === 'string' && seenAt.trim() ? seenAt : null;
   db.prepare(`
     INSERT OR IGNORE INTO clients(client_id, phone_normalized, phone_display, display_name, first_seen_at, last_seen_at)
-    VALUES ('pending', ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP))
+    VALUES ('SHR-' || (COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'clients'), 0) + 1), ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP))
   `).run(normalized, `+${normalized}`, displayName || null, timestamp, timestamp);
-  let client = db.prepare('SELECT id, client_id FROM clients WHERE phone_normalized = ?').get(normalized);
-  if (!client) {
-    // The placeholder is replaced inside the same transaction as the insert.
-    const inserted = db.prepare('SELECT id FROM clients WHERE phone_normalized = ?').get(normalized);
-    if (!inserted) throw new Error('Unable to create or locate the client record.');
-    db.prepare('UPDATE clients SET client_id = ? WHERE id = ?').run(`SHR-${inserted.id}`, inserted.id);
-    client = db.prepare('SELECT id, client_id FROM clients WHERE id = ?').get(inserted.id);
-  } else if (client.client_id === 'pending') {
-    db.prepare('UPDATE clients SET client_id = ? WHERE id = ?').run(`SHR-${client.id}`, client.id);
-    client = { ...client, client_id: `SHR-${client.id}` };
-  }
+  const client = db.prepare('SELECT id, client_id FROM clients WHERE phone_normalized = ?').get(normalized);
+  if (!client) throw new Error('Unable to create or locate the client record.');
   db.prepare(`
     UPDATE clients
     SET display_name = COALESCE(?, display_name),

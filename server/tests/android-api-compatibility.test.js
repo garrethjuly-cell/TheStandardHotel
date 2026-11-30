@@ -10,6 +10,8 @@ function fixture(fetchImpl = async () => ({ ok: true })) {
   db.exec(`
     CREATE TABLE staff(id INTEGER PRIMARY KEY, username TEXT NOT NULL);
     INSERT INTO staff VALUES(7, 'reception-a');
+    CREATE TABLE clients(id INTEGER PRIMARY KEY, client_id TEXT, phone_normalized TEXT, phone_display TEXT, display_name TEXT, first_seen_at TEXT, last_seen_at TEXT, created_at TEXT, updated_at TEXT);
+    INSERT INTO clients VALUES(1,'SHR-1','263771234567','+263771234567','Guest',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
     CREATE TABLE enquiries(id INTEGER PRIMARY KEY, message TEXT NOT NULL, status TEXT NOT NULL, source TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, sender_name TEXT, sender_phone TEXT, sender_jid TEXT);
     INSERT INTO enquiries(id,message,status,source,sender_name,sender_phone,sender_jid) VALUES
       (41,'Incoming question','resolved','whatsapp_business','Guest','263771234567','263771234567@s.whatsapp.net'),

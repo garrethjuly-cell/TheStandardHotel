@@ -5,8 +5,8 @@ const crypto = require('crypto');
 function normalizeWhatsAppPhone(value) {
   if (typeof value !== 'string') return null;
   const raw = value.trim();
-  if (!raw || /@(lid|g\\.us|broadcast)$/i.test(raw)) return null;
-  const digits = raw.split('@')[0].split(':')[0].replace(/\\D/g, '');
+  if (!raw || /@(lid|g\.us|broadcast)$/i.test(raw)) return null;
+  const digits = raw.split('@')[0].split(':')[0].replace(/\D/g, '');
   return digits.length >= 8 && digits.length <= 15 ? digits : null;
 }
 
@@ -17,7 +17,7 @@ function buildWhatsAppFallbackUrl(phone, message) {
 }
 
 function getEvolutionConfig(env = process.env) {
-  const baseUrl = String(env.EVOLUTION_API_URL || '').trim().replace(/\\/+$/, '');
+  const baseUrl = String(env.EVOLUTION_API_URL || '').trim().replace(/\/+$/, '');
   const apiKey = String(env.EVOLUTION_API_KEY || '').trim();
   const instance = String(env.EVOLUTION_INSTANCE || '').trim();
   if (!baseUrl || !apiKey || !instance) return null;
@@ -138,7 +138,7 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, options = {}) {
       const suppliedKey = req.get?.('Idempotency-Key') || req.body?.request_key;
       const idempotencyKey = suppliedKey == null || suppliedKey === '' ? crypto.randomUUID() : String(suppliedKey);
       if (!/^[A-Za-z0-9._:-]{8,200}$/.test(idempotencyKey)) return res.status(400).json({ success: false, error: 'Invalid idempotency key.' });
-      const requestHash = crypto.createHash('sha256').update(`${id}\\0${message}`).digest('hex');
+      const requestHash = crypto.createHash('sha256').update(`${id}\0${message}`).digest('hex');
 
       try {
         const existingAttempt = db.prepare('SELECT * FROM whatsapp_reply_attempts WHERE idempotency_key = ?').get(idempotencyKey);

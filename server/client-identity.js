@@ -41,8 +41,10 @@ function findOrCreateClient(db, phone, displayName = null, seenAt = null) {
   const timestamp = typeof seenAt === 'string' && seenAt.trim() ? seenAt : null;
   db.prepare(`
     INSERT OR IGNORE INTO clients(client_id, phone_normalized, phone_display, display_name, first_seen_at, last_seen_at)
-    VALUES ('SHR-' || (COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'clients'), 0) + 1), ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP))
-  `).run(normalized, `+${normalized}`, displayName || null, timestamp, timestamp);
+    SELECT 'SHR-' || (COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'clients'), 0) + 1),
+      ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP)
+    WHERE NOT EXISTS (SELECT 1 FROM clients WHERE phone_normalized = ?)
+  `).run(normalized, `+${normalized}`, displayName || null, timestamp, timestamp, normalized);
   const client = db.prepare('SELECT id, client_id FROM clients WHERE phone_normalized = ?').get(normalized);
   if (!client) throw new Error('Unable to create or locate the client record.');
   db.prepare(`
@@ -64,7 +66,7 @@ function applyClientIdentityMigration(db) {
       WHERE source = 'whatsapp_business' AND sender_phone IS NOT NULL AND TRIM(sender_phone) <> ''
       ORDER BY created_at ASC, id ASC
     `).all();
-    const update = db.prepare('UPDATE enquiries SET client_id = ? WHERE id = ? AND (client_id IS NULL OR client_id = "")');
+    const update = db.prepare('UPDATE enquiries SET client_id = ? WHERE id = ? AND (client_id IS NULL OR client_id = '')');
     for (const row of legacyRows) {
       const client = findOrCreateClient(db, row.sender_phone, row.sender_name, row.created_at);
       if (client) update.run(client.clientId, row.id);

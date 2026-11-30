@@ -52,7 +52,7 @@ test('mark-read stores per-staff state and sends the Evolution read receipt when
   assert.equal(res.code,200);
   assert.equal(res.body.whatsapp_read_receipt_sent,true);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM enquiry_staff_reads WHERE enquiry_id=41 AND staff_id=7').get().n,1);
-  assert.match(outbound.url,/chat\\/markMessageAsRead\\/test-instance$/);
+  assert.equal(outbound.url.endsWith('/chat/markMessageAsRead/test-instance'), true);
   assert.equal(JSON.parse(outbound.options.body).readMessages[0].id,'message-41');
   assert.equal(audits[0][1],'enquiry.read');
   db.close();

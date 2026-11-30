@@ -12,6 +12,7 @@ const { verifyPassword, hashPassword } = require('./auth-security');
 const { sendEnquiryNotifications, sendEnquiryAlarmControl } = require('./push-notifications');
 const { installResetManager } = require('./reset-manager');
 const { installEnquiryCleanup } = require('./enquiry-cleanup');
+const { installDatabaseBackupRoute } = require('./database-backup');
 const { DEVICE_ID_PATTERN, DeviceRegistrationError, getDeviceAlarmState, updateEnquiryStatus, dismissDeviceAlarm, dismissAllDeviceAlarms } = require('./enquiry-alarm-service');
 const { installWhatsAppWebhook } = require('./whatsapp-webhook');
 const { installWhatsAppReply } = require('./whatsapp-reply');
@@ -834,6 +835,7 @@ function writeAudit(actorId, action, targetType, targetId, details = {}) {
 }
 
 // Install the selectable Testing & Data Reset Manager on the current enquiry-aware backend.
+installDatabaseBackupRoute(app, db, requireRole, writeAudit);
 installResetManager(app, db, requireAuth, writeAudit);
 
 // Evolution API inbound WhatsApp webhook; writes into the existing enquiries and alarm system.

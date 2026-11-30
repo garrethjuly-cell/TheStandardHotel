@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - production-sqlite-backup
+      - android-api-integration
+      - android-api-integration-with-sqlite-backup
   pull_request:
     branches:
       - main
@@ -30,3 +32,7 @@ jobs:
           node --check whatsapp-webhook.js
           node --check whatsapp-reply.js
           node --check database-backup.js
+          node --check android-api-compatibility.js
+          node --check client-identity.js
+          node --check reply-locks.js
+          node --check migrate-client-identities.js

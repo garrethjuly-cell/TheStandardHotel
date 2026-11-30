@@ -13,9 +13,10 @@ const { sendEnquiryNotifications, sendEnquiryAlarmControl } = require('./push-no
 const { installResetManager } = require('./reset-manager');
 const { installEnquiryCleanup } = require('./enquiry-cleanup');
 const { installDatabaseBackupRoute } = require('./database-backup');
-const { DEVICE_ID_PATTERN, DeviceRegistrationError, getDeviceAlarmState, updateEnquiryStatus, dismissDeviceAlarm } = require('./enquiry-alarm-service');
+const { DEVICE_ID_PATTERN, DeviceRegistrationError, getDeviceAlarmState, updateEnquiryStatus, dismissDeviceAlarm, dismissAllDeviceAlarms } = require('./enquiry-alarm-service');
 const { installWhatsAppWebhook } = require('./whatsapp-webhook');
 const { installWhatsAppReply } = require('./whatsapp-reply');
+const { installAndroidCompatibility } = require('./android-api-compatibility');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -834,15 +835,14 @@ function writeAudit(actorId, action, targetType, targetId, details = {}) {
 }
 
 // Install the selectable Testing & Data Reset Manager on the current enquiry-aware backend.
+installDatabaseBackupRoute(app, db, requireRole, writeAudit);
 installResetManager(app, db, requireAuth, writeAudit);
 
 // Evolution API inbound WhatsApp webhook; writes into the existing enquiries and alarm system.
 installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit);
-installWhatsAppReply(app, db, requireRole, writeAudit);
+installAndroidCompatibility(app, db, requireRole, writeAudit);
+installWhatsAppReply(app, db, requireRole, writeAudit, { notifyAlarmDismissal });
 installEnquiryCleanup(app, db, requireAuth, writeAudit);
-// One-time recovery export: developer-only, rate-limited, private temp file,
-// SQLite-consistent snapshot with an integrity check before download.
-installDatabaseBackupRoute(app, db, requireRole, writeAudit);
 function textField(value, max, field, { required = false } = {}) {
   if (typeof value !== 'string') throw new Error(`${field} must be text.`);
   const v = value.trim();
@@ -1740,6 +1740,10 @@ app.get(
           e.sender_name,
           e.sender_phone,
           e.sender_jid,
+          e.client_id,
+          e.whatsapp_message_timestamp,
+          e.whatsapp_message_at,
+          e.whatsapp_message_at_harare,
           e.status,
           e.source,
           e.created_at,
@@ -1747,6 +1751,9 @@ app.get(
           e.acknowledged_at,
           e.acknowledged_by_staff_id,
           COALESCE(e.acknowledged_by_username, ack_staff.username) AS acknowledged_by_username,
+          (SELECT r.message FROM whatsapp_reply_messages r WHERE r.enquiry_id = e.id AND r.delivery_status = 'sent' ORDER BY r.id DESC LIMIT 1) AS reply_text,
+          (SELECT r.staff_username FROM whatsapp_reply_messages r WHERE r.enquiry_id = e.id AND r.delivery_status = 'sent' ORDER BY r.id DESC LIMIT 1) AS replying_staff_username,
+          (SELECT r.created_at FROM whatsapp_reply_messages r WHERE r.enquiry_id = e.id AND r.delivery_status = 'sent' ORDER BY r.id DESC LIMIT 1) AS reply_at,
           (
             SELECT COUNT(*)
             FROM enquiry_alarms a
@@ -1788,9 +1795,12 @@ app.get(
     }
 
     const enquiry = db.prepare(`
-      SELECT e.id, e.message, e.sender_name, e.sender_phone, e.sender_jid, e.status, e.source, e.created_at, e.updated_at,
+      SELECT e.id, e.message, e.sender_name, e.sender_phone, e.sender_jid, e.client_id, e.whatsapp_message_timestamp, e.whatsapp_message_at, e.whatsapp_message_at_harare, e.status, e.source, e.created_at, e.updated_at,
         e.acknowledged_at, e.acknowledged_by_staff_id,
-        COALESCE(e.acknowledged_by_username, ack_staff.username) AS acknowledged_by_username
+        COALESCE(e.acknowledged_by_username, ack_staff.username) AS acknowledged_by_username,
+        (SELECT r.message FROM whatsapp_reply_messages r WHERE r.enquiry_id = e.id AND r.delivery_status = 'sent' ORDER BY r.id DESC LIMIT 1) AS reply_text,
+        (SELECT r.staff_username FROM whatsapp_reply_messages r WHERE r.enquiry_id = e.id AND r.delivery_status = 'sent' ORDER BY r.id DESC LIMIT 1) AS replying_staff_username,
+        (SELECT r.created_at FROM whatsapp_reply_messages r WHERE r.enquiry_id = e.id AND r.delivery_status = 'sent' ORDER BY r.id DESC LIMIT 1) AS reply_at
       FROM enquiries e
       LEFT JOIN staff ack_staff ON ack_staff.id = e.acknowledged_by_staff_id
       WHERE e.id = ?
@@ -2038,6 +2048,39 @@ app.post(
       }
       console.error('Enquiry alarm dismissal failed:', error.message);
       return res.status(500).json({ success: false, error: 'Unable to dismiss this device alarm.' });
+    }
+  }
+);
+
+
+
+// Dismiss all outstanding alarms on this device only. This does not alter
+// enquiry status or alarms registered to any other staff device.
+app.post(
+  '/api/staff/enquiries/dismiss-all-alarms',
+  requireRole('developer', 'administrator', 'reception'),
+  (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const deviceId = req.body && req.body.device_id;
+    if (typeof deviceId !== 'string' || !DEVICE_ID_PATTERN.test(deviceId)) {
+      return res.status(400).json({ success: false, error: 'Invalid device ID.' });
+    }
+    try {
+      const result = dismissAllDeviceAlarms(
+        db, writeAudit, req.session.staff.id, deviceId, req.session.staff.username
+      );
+      for (const enquiryId of result.affectedEnquiryIds) {
+        notifyAlarmDismissal(enquiryId, result.affectedDeviceIds, 'dismissed').catch(error =>
+          console.error('[FCM] Alarm-control delivery failed:', error.code || error.message)
+        );
+      }
+      return res.json({ success: true, ...result });
+    } catch (error) {
+      if (error instanceof DeviceRegistrationError) {
+        return res.status(403).json({ success: false, error: error.message, code: 'DEVICE_NOT_REGISTERED' });
+      }
+      console.error('Bulk device alarm dismissal failed:', error.message);
+      return res.status(500).json({ success: false, error: 'Unable to dismiss this device alarms.' });
     }
   }
 );

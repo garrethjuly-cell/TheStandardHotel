@@ -102,6 +102,8 @@ function installReplyLockRoutes(app, db, requireRole) {
             return { acquired: true, lock_token: token, expires_in_seconds: LOCK_LEASE_SECONDS };
           }
 
+          const activeAttempt = db.prepare("SELECT state FROM whatsapp_reply_attempts WHERE enquiry_id=? AND state IN ('sending','outcome_unknown') LIMIT 1").get(id);
+          if (activeAttempt) return { conflict: true, reason: 'REPLY_IN_PROGRESS', locked_by_username: 'A reply is already being processed' };
           if (current) {
             if (Number(current.staff_id) === Number(req.session.staff.id) && current.device_id === deviceId) {
               return { acquired: true, lock_token: current.lock_token, expires_in_seconds: LOCK_LEASE_SECONDS };

@@ -22,7 +22,8 @@ function fixture(fetchImpl = async () => ({ ok: true })) {
       archive_id INTEGER PRIMARY KEY AUTOINCREMENT, original_enquiry_id INTEGER NOT NULL, original_message TEXT NOT NULL,
       source TEXT NOT NULL, received_at TEXT NOT NULL, guest_name TEXT, guest_phone TEXT, guest_jid TEXT,
       inbound_message_id TEXT, reply_text TEXT NOT NULL, replying_staff_id INTEGER, replying_staff_username TEXT NOT NULL,
-      reply_at TEXT NOT NULL, resolution_at TEXT NOT NULL, resolved_by_username TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE
+      reply_at TEXT NOT NULL, resolution_at TEXT NOT NULL, resolved_by_username TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE,
+      client_id TEXT, whatsapp_message_timestamp INTEGER, whatsapp_message_at TEXT, whatsapp_message_at_harare TEXT
     );
     CREATE TABLE resolved_enquiry_replies(
       id INTEGER PRIMARY KEY AUTOINCREMENT, archive_id INTEGER NOT NULL, staff_id INTEGER, staff_username TEXT NOT NULL,

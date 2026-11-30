@@ -185,7 +185,7 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, options = {}) {
             db.prepare(`INSERT INTO whatsapp_reply_attempts(idempotency_key,enquiry_id,staff_id,request_hash,state) VALUES(?,?,?,?, 'sending')`)
               .run(idempotencyKey, id, req.session.staff.id, requestHash);
           } catch (error) {
-            if (String(error.code || '').includes('SQLITE_CONSTRAINT')) return { inProgress: true };
+            if (String(error.code || '').includes('SQLITE_CONSTRAINT') || /UNIQUE constraint failed/i.test(error.message || '')) return { inProgress: true };
             throw error;
           }
           if (activeLock) db.prepare('DELETE FROM enquiry_reply_locks WHERE enquiry_id=? AND lock_token=?').run(id, activeLock.lock_token);

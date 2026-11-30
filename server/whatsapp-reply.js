@@ -124,6 +124,10 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, options = {}) {
     CREATE INDEX IF NOT EXISTS idx_resolved_enquiry_replies_archive
       ON resolved_enquiry_replies(archive_id, id);
   `);
+  const archiveColumns = new Set(db.prepare('PRAGMA table_info(resolved_enquiries)').all().map(row => row.name));
+  for (const [column, definition] of [['client_id','TEXT'],['whatsapp_message_timestamp','INTEGER'],['whatsapp_message_at','TEXT'],['whatsapp_message_at_harare','TEXT']]) {
+    if (!archiveColumns.has(column)) db.exec(`ALTER TABLE resolved_enquiries ADD COLUMN ${column} ${definition}`);
+  }
 
   app.post(
     '/api/staff/enquiries/:id/reply',
@@ -199,7 +203,7 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, options = {}) {
         let affectedDeviceIds = [];
         try {
           const finalize = db.transaction(() => {
-            const current = db.prepare('SELECT id, message, source, created_at, sender_name, sender_phone, sender_jid, status FROM enquiries WHERE id=?').get(id);
+            const current = db.prepare('SELECT id, message, source, created_at, sender_name, sender_phone, sender_jid, client_id, whatsapp_message_timestamp, whatsapp_message_at, whatsapp_message_at_harare, status FROM enquiries WHERE id=?').get(id);
             if (!current) throw new Error('Enquiry disappeared after WhatsApp delivery.');
             const replyAt = db.prepare('SELECT CURRENT_TIMESTAMP AS value').get().value;
             const resolutionAt = replyAt;
@@ -221,10 +225,12 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, options = {}) {
             const inboundMessageId = inbound?.event_id ? inbound.event_id.slice(inbound.event_id.indexOf(':') + 1) : null;
             const result = db.prepare(`INSERT INTO resolved_enquiries
               (original_enquiry_id,original_message,source,received_at,guest_name,guest_phone,guest_jid,inbound_message_id,
-               reply_text,replying_staff_id,replying_staff_username,reply_at,resolution_at,resolved_by_username,idempotency_key)
-              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+               reply_text,replying_staff_id,replying_staff_username,reply_at,resolution_at,resolved_by_username,idempotency_key,
+               client_id,whatsapp_message_timestamp,whatsapp_message_at,whatsapp_message_at_harare)
+              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
               .run(current.id,current.message,current.source,current.created_at,current.sender_name,current.sender_phone,current.sender_jid,
-                inboundMessageId,message,req.session.staff.id,req.session.staff.username,replyAt,resolutionAt,req.session.staff.username,idempotencyKey);
+                inboundMessageId,message,req.session.staff.id,req.session.staff.username,replyAt,resolutionAt,req.session.staff.username,idempotencyKey,
+                current.client_id,current.whatsapp_message_timestamp,current.whatsapp_message_at,current.whatsapp_message_at_harare);
             const archiveId = Number(result.lastInsertRowid);
             db.prepare(`INSERT INTO resolved_enquiry_replies(archive_id,staff_id,staff_username,message,delivery_status,delivery_provider,provider_message_id,created_at)
               SELECT ?,staff_id,staff_username,message,delivery_status,delivery_provider,provider_message_id,created_at

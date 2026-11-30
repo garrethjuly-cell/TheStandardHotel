@@ -10,6 +10,8 @@ function setup() {
   db.exec(`
     CREATE TABLE staff(id INTEGER PRIMARY KEY, username TEXT NOT NULL);
     INSERT INTO staff VALUES(1,'reception-a'),(2,'reception-b');
+    CREATE TABLE enquiry_devices(device_id TEXT PRIMARY KEY, staff_id INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1);
+    INSERT INTO enquiry_devices VALUES('device-00000001',1,1),('device-00000002',2,1);
     CREATE TABLE enquiries(id INTEGER PRIMARY KEY, source TEXT NOT NULL, status TEXT NOT NULL);
     INSERT INTO enquiries VALUES(77,'whatsapp_business','new');
   `);

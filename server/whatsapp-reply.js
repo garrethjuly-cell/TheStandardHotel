@@ -110,6 +110,19 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, options = {}) {
     );
     CREATE INDEX IF NOT EXISTS idx_resolved_enquiries_original
       ON resolved_enquiries(original_enquiry_id, archive_id DESC);
+    CREATE TABLE IF NOT EXISTS resolved_enquiry_replies (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      archive_id INTEGER NOT NULL REFERENCES resolved_enquiries(archive_id) ON DELETE CASCADE,
+      staff_id INTEGER,
+      staff_username TEXT NOT NULL,
+      message TEXT NOT NULL,
+      delivery_status TEXT NOT NULL,
+      delivery_provider TEXT NOT NULL,
+      provider_message_id TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_resolved_enquiry_replies_archive
+      ON resolved_enquiry_replies(archive_id, id);
   `);
 
   app.post(
@@ -212,9 +225,13 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, options = {}) {
               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
               .run(current.id,current.message,current.source,current.created_at,current.sender_name,current.sender_phone,current.sender_jid,
                 inboundMessageId,message,req.session.staff.id,req.session.staff.username,replyAt,resolutionAt,req.session.staff.username,idempotencyKey);
+            const archiveId = Number(result.lastInsertRowid);
+            db.prepare(`INSERT INTO resolved_enquiry_replies(archive_id,staff_id,staff_username,message,delivery_status,delivery_provider,provider_message_id,created_at)
+              SELECT ?,staff_id,staff_username,message,delivery_status,delivery_provider,provider_message_id,created_at
+              FROM whatsapp_reply_messages WHERE enquiry_id=? ORDER BY id`).run(archiveId,id);
             db.prepare(`UPDATE whatsapp_reply_attempts SET state='sent',provider_message_id=?,updated_at=CURRENT_TIMESTAMP WHERE idempotency_key=?`)
               .run(delivery.providerMessageId || null,idempotencyKey);
-            return { archive_id: Number(result.lastInsertRowid), resolved_at: resolutionAt };
+            return { archive_id: archiveId, resolved_at: resolutionAt };
           });
           archive = finalize.immediate();
         } catch (finalizeError) {

@@ -27,6 +27,7 @@ function installAndroidCompatibility(app, db, requireRole, writeAudit, fetchImpl
       message TEXT NOT NULL,
       delivery_status TEXT NOT NULL CHECK(delivery_status IN ('sent', 'handoff')),
       delivery_provider TEXT NOT NULL,
+      provider_message_id TEXT,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     CREATE INDEX IF NOT EXISTS idx_whatsapp_reply_messages_enquiry
@@ -38,6 +39,8 @@ function installAndroidCompatibility(app, db, requireRole, writeAudit, fetchImpl
       PRIMARY KEY(enquiry_id, staff_id)
     );
   `);
+  const replyColumns = new Set(db.prepare('PRAGMA table_info(whatsapp_reply_messages)').all().map(row => row.name));
+  if (!replyColumns.has('provider_message_id')) db.exec('ALTER TABLE whatsapp_reply_messages ADD COLUMN provider_message_id TEXT');
 
   app.get('/api/staff/resolved-enquiries',
     requireRole('developer', 'administrator', 'reception', 'read_only'),
@@ -45,41 +48,43 @@ function installAndroidCompatibility(app, db, requireRole, writeAudit, fetchImpl
       res.set('Cache-Control', 'no-store');
       try {
         const enquiries = db.prepare(`
-          SELECT
-            e.id, e.message, e.source, e.created_at AS received_at,
-            e.sender_name AS guest_name, e.sender_phone AS guest_phone,
-            (SELECT r.message FROM whatsapp_reply_messages r
-              WHERE r.enquiry_id = e.id AND r.delivery_status = 'sent'
-              ORDER BY r.id DESC LIMIT 1) AS reply_text,
-            (SELECT r.staff_username FROM whatsapp_reply_messages r
-              WHERE r.enquiry_id = e.id AND r.delivery_status = 'sent'
-              ORDER BY r.id DESC LIMIT 1) AS replying_staff_username,
-            (SELECT r.created_at FROM whatsapp_reply_messages r
-              WHERE r.enquiry_id = e.id AND r.delivery_status = 'sent'
-              ORDER BY r.id DESC LIMIT 1) AS reply_at,
-            COALESCE(
-              (SELECT a.created_at FROM audit_log a
-                WHERE a.target_type = 'enquiry' AND a.target_id = CAST(e.id AS TEXT)
-                  AND a.action = 'enquiry.status_updated'
-                  AND json_extract(a.details_json, '$.to') = 'resolved'
-                ORDER BY a.id DESC LIMIT 1),
-              e.updated_at
-            ) AS resolution_at,
-            (SELECT COALESCE(json_extract(a.details_json, '$.actor_username'), s.username)
-              FROM audit_log a LEFT JOIN staff s ON s.id = a.actor_staff_id
-              WHERE a.target_type = 'enquiry' AND a.target_id = CAST(e.id AS TEXT)
-                AND a.action = 'enquiry.status_updated'
-                AND json_extract(a.details_json, '$.to') = 'resolved'
-              ORDER BY a.id DESC LIMIT 1) AS resolved_by_username
-          FROM enquiries e
-          WHERE e.status = 'resolved'
-          ORDER BY e.updated_at DESC, e.id DESC
-          LIMIT 300
+          SELECT archive_id, original_enquiry_id, original_message, source, received_at,
+            guest_name, guest_phone, reply_text, replying_staff_id, replying_staff_username,
+            reply_at, resolution_at, resolved_by_username, inbound_message_id
+          FROM resolved_enquiries
+          ORDER BY resolution_at DESC, archive_id DESC
+          LIMIT 500
         `).all();
         return res.json({ success: true, enquiries });
       } catch (error) {
-        console.error('[Android API] Resolved enquiry history failed:', error.message);
+        console.error('[Android API] Resolved enquiry archive failed:', error.message);
         return res.status(500).json({ success: false, error: 'Unable to load resolved enquiry history.' });
+      }
+    }
+  );
+
+  app.get('/api/staff/resolved-enquiries/:id',
+    requireRole('developer', 'administrator', 'reception', 'read_only'),
+    (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      const id = Number(req.params.id);
+      if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ success: false, error: 'Invalid enquiry ID.' });
+      try {
+        const enquiry = db.prepare(`
+          SELECT archive_id, original_enquiry_id, original_message, source, received_at,
+            guest_name, guest_phone, guest_jid, inbound_message_id, reply_text,
+            replying_staff_id, replying_staff_username, reply_at, resolution_at, resolved_by_username
+          FROM resolved_enquiries
+          WHERE original_enquiry_id = ?
+          ORDER BY archive_id DESC LIMIT 1
+        `).get(id);
+        if (!enquiry) return res.status(404).json({ success: false, error: 'Resolved enquiry archive record not found.' });
+        const replyHistory = db.prepare(`SELECT staff_id,staff_username,message,delivery_status,delivery_provider,provider_message_id,created_at
+          FROM resolved_enquiry_replies WHERE archive_id=? ORDER BY id`).all(enquiry.archive_id);
+        return res.json({ success: true, enquiry: { ...enquiry, reply_history: replyHistory } });
+      } catch (error) {
+        console.error('[Android API] Resolved enquiry detail failed:', error.message);
+        return res.status(500).json({ success: false, error: 'Unable to load resolved enquiry details.' });
       }
     }
   );

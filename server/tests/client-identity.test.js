@@ -77,6 +77,25 @@ test('repairs a legacy clients table in place and preserves its existing row', (
   db.close();
 });
 
+test('converts legacy integer enquiry client references to SHR public IDs', () => {
+  const db = database();
+  db.exec(`
+    ALTER TABLE enquiries ADD COLUMN client_id INTEGER;
+    CREATE TABLE clients (
+      id INTEGER PRIMARY KEY,
+      phone_number TEXT,
+      name TEXT,
+      created_at TEXT
+    );
+    INSERT INTO clients(id,phone_number,name,created_at)
+      VALUES(7,'263779999999','Existing Guest','2025-01-01 10:00:00');
+    UPDATE enquiries SET client_id=7 WHERE id=1;
+  `);
+  applyClientIdentityMigration(db);
+  assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=1').get().client_id, 'SHR-1');
+  db.close();
+});
+
 test('allocates sequential unique SHR IDs for new phone numbers', () => {
   const db = database();
   applyClientIdentityMigration(db);

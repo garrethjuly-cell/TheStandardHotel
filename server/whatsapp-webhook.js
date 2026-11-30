@@ -38,6 +38,7 @@ function extractMessage(data) {
     const digits = userPart.replace(/\D/g, '');
     if (normalizeInternationalPhone(digits)) { senderPhone = digits; break; }
   }
+  if (!senderPhone) return null;
   return {
     eventId: String(key.id || ''),
     remoteJid,

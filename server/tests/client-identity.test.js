@@ -65,7 +65,7 @@ test('repairs a legacy clients table in place and preserves its existing row', (
   const result = applyClientIdentityMigration(db);
   assert.equal(result.clients, 3);
   const legacy = db.prepare('SELECT client_id,phone_normalized,phone_display,display_name,created_at FROM clients WHERE id=1').get();
-  assert.deepEqual(legacy, {
+  assert.deepEqual({ ...legacy }, {
     client_id: 'SHR-1',
     phone_normalized: '263779999999',
     phone_display: '+263779999999',

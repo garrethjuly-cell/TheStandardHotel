@@ -127,7 +127,7 @@ function applyClientIdentityMigration(db) {
     const update = db.prepare("UPDATE enquiries SET client_id = ? WHERE id = ? AND (client_id IS NULL OR client_id = '')");
     for (const row of legacyRows) {
       const client = findOrCreateClient(db, row.sender_phone, row.sender_name, row.created_at);
-      if (client) update.run(client.id, row.id);
+      if (client) update.run(String(client.id), row.id);
     }
   });
   migrate.immediate();

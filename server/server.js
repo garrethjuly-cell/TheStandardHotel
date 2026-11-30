@@ -1738,6 +1738,10 @@ app.get(
           e.sender_name,
           e.sender_phone,
           e.sender_jid,
+          e.client_id,
+          e.whatsapp_message_timestamp,
+          e.whatsapp_message_at,
+          e.whatsapp_message_at_harare,
           e.status,
           e.source,
           e.created_at,
@@ -1789,7 +1793,7 @@ app.get(
     }
 
     const enquiry = db.prepare(`
-      SELECT e.id, e.message, e.sender_name, e.sender_phone, e.sender_jid, e.status, e.source, e.created_at, e.updated_at,
+      SELECT e.id, e.message, e.sender_name, e.sender_phone, e.sender_jid, e.client_id, e.whatsapp_message_timestamp, e.whatsapp_message_at, e.whatsapp_message_at_harare, e.status, e.source, e.created_at, e.updated_at,
         e.acknowledged_at, e.acknowledged_by_staff_id,
         COALESCE(e.acknowledged_by_username, ack_staff.username) AS acknowledged_by_username,
         (SELECT r.message FROM whatsapp_reply_messages r WHERE r.enquiry_id = e.id AND r.delivery_status = 'sent' ORDER BY r.id DESC LIMIT 1) AS reply_text,

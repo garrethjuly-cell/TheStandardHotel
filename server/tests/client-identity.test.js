@@ -50,6 +50,30 @@ test('backfills deterministic SHR IDs once per normalized phone and retains them
   db.close();
 });
 
+test('adds display_name to an existing legacy clients table without replacing its records', () => {
+  const db = database();
+  db.exec(`
+    CREATE TABLE clients (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      client_id TEXT NOT NULL UNIQUE,
+      phone_normalized TEXT NOT NULL UNIQUE,
+      phone_display TEXT NOT NULL,
+      first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    INSERT INTO clients(client_id,phone_normalized,phone_display)
+      VALUES('SHR-LEGACY','263779999999','+263779999999');
+  `);
+  const result = applyClientIdentityMigration(db);
+  assert.equal(result.clients, 3);
+  assert.equal(db.prepare('SELECT client_id FROM clients WHERE phone_normalized=?').get('263779999999').client_id, 'SHR-LEGACY');
+  assert.equal(db.prepare('SELECT display_name FROM clients WHERE client_id=?').get('SHR-LEGACY').display_name, null);
+  assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=1').get().client_id, 'SHR-1');
+  db.close();
+});
+
 test('allocates sequential unique SHR IDs for new phone numbers', () => {
   const db = database();
   applyClientIdentityMigration(db);

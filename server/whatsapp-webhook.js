@@ -15,7 +15,7 @@ function extractMessage(data) {
   const key = data && data.key;
   if (!key || key.fromMe === true) return null;
   const remoteJid = String(key.remoteJid || '');
-  if (!remoteJid || /@(g\\.us|newsletter|broadcast)$/i.test(remoteJid) || remoteJid === 'status@broadcast') return null;
+  if (!remoteJid || /@(g\.us|newsletter|broadcast)$/i.test(remoteJid) || remoteJid === 'status@broadcast') return null;
   if (!remoteJid.endsWith('@s.whatsapp.net') && !remoteJid.endsWith('@lid')) return null;
   if (key.isGroup === true || data.messageStubType || data.messageStubParameters) return null;
   const message = data.message || {};

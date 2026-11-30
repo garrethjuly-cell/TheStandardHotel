@@ -46,6 +46,16 @@ test('rejects an incompatible SQLite column affinity', () => {
   }
 });
 
+test('accepts legacy INTEGER affinity for enquiries.client_id', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    createRequiredSchema(db, { wrongType: { table: 'enquiries', column: 'client_id', type: 'INTEGER' } });
+    assert.equal(validateExistingSchema(db), true);
+  } finally {
+    db.close();
+  }
+});
+
 test('rejects an incompatible primary key definition', () => {
   const db = new DatabaseSync(':memory:');
   try {

@@ -39,9 +39,9 @@ test('backfills deterministic SHR IDs once per normalized phone and retains them
   assert.equal(first.clients, 2);
   const rows = db.prepare('SELECT id, client_id, phone_normalized FROM clients ORDER BY id').all();
   assert.deepEqual(rows.map(row => row.client_id), ['SHR-1', 'SHR-2']);
-  assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=1').get().client_id, 'SHR-1');
-  assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=2').get().client_id, 'SHR-1');
-  assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=3').get().client_id, 'SHR-2');
+  assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=1').get().client_id, '1');
+  assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=2').get().client_id, '1');
+  assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=3').get().client_id, '2');
   assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=4').get().client_id, null);
   assert.equal(applyClientIdentityMigration(db).clients, 2);
   const returning = findOrCreateClient(db, '263771111111', 'Returning Guest');
@@ -72,12 +72,12 @@ test('repairs a legacy clients table in place and preserves its existing row', (
     display_name: 'Existing Guest',
     created_at: '2025-01-01 10:00:00'
   });
-  assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=1').get().client_id, 'SHR-2');
+  assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=1').get().client_id, '2');
   assert.equal(applyClientIdentityMigration(db).clients, 3);
   db.close();
 });
 
-test('converts legacy integer enquiry client references to SHR public IDs', () => {
+test('preserves legacy integer enquiry client foreign keys', () => {
   const db = database();
   db.exec(`
     ALTER TABLE enquiries ADD COLUMN client_id INTEGER;
@@ -92,7 +92,8 @@ test('converts legacy integer enquiry client references to SHR public IDs', () =
     UPDATE enquiries SET client_id=7 WHERE id=1;
   `);
   applyClientIdentityMigration(db);
-  assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=1').get().client_id, 'SHR-1');
+  assert.equal(db.prepare('SELECT client_id FROM enquiries WHERE id=1').get().client_id, 7);
+  assert.equal(db.prepare('SELECT client_id FROM clients WHERE id=7').get().client_id, 'SHR-1');
   db.close();
 });
 

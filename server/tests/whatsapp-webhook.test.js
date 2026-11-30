@@ -36,7 +36,8 @@ test('Evolution WhatsApp webhook authenticates, creates one enquiry/alarm, and d
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM enquiries WHERE source='whatsapp_business'").get().n, 1);
     const saved = db.prepare("SELECT message, client_id, whatsapp_message_timestamp, whatsapp_message_at, whatsapp_message_at_harare FROM enquiries WHERE source='whatsapp_business'").get();
     assert.equal(saved.message, '  Please reserve a room.  ');
-    assert.equal(saved.client_id, 'SHR-1');
+    assert.equal(saved.client_id, '1');
+    assert.equal(db.prepare('SELECT client_id FROM clients WHERE id=1').get().client_id, 'SHR-1');
     assert.equal(saved.whatsapp_message_timestamp, 1796032800);
     assert.ok(saved.whatsapp_message_at);
     assert.match(saved.whatsapp_message_at_harare, /^2026-/);

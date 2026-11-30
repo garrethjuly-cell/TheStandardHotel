@@ -118,22 +118,6 @@ function findOrCreateClient(db, phone, displayName = null, seenAt = null) {
 function applyClientIdentityMigration(db) {
   ensureClientIdentitySchema(db);
   const migrate = db.transaction(() => {
-    // Older databases used INTEGER foreign keys for enquiries.client_id.
-    // Preserve the relationship by translating those IDs to the new public SHR IDs.
-    db.prepare(`
-      UPDATE enquiries
-      SET client_id = (
-        SELECT clients.client_id FROM clients
-        WHERE clients.id = CAST(enquiries.client_id AS INTEGER)
-      )
-      WHERE client_id IS NOT NULL
-        AND CAST(client_id AS TEXT) <> ''
-        AND CAST(client_id AS TEXT) NOT GLOB '*[^0-9]*'
-        AND EXISTS (
-          SELECT 1 FROM clients WHERE clients.id = CAST(enquiries.client_id AS INTEGER)
-        )
-    `).run();
-
     const legacyRows = db.prepare(`
       SELECT id, sender_phone, sender_name, created_at
       FROM enquiries
@@ -143,7 +127,7 @@ function applyClientIdentityMigration(db) {
     const update = db.prepare("UPDATE enquiries SET client_id = ? WHERE id = ? AND (client_id IS NULL OR client_id = '')");
     for (const row of legacyRows) {
       const client = findOrCreateClient(db, row.sender_phone, row.sender_name, row.created_at);
-      if (client) update.run(client.clientId, row.id);
+      if (client) update.run(String(client.id), row.id);
     }
   });
   migrate.immediate();

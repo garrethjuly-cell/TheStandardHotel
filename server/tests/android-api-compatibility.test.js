@@ -18,6 +18,20 @@ function fixture(fetchImpl = async () => ({ ok: true })) {
     INSERT INTO whatsapp_webhook_events(event_id,enquiry_id) VALUES('test-instance:message-41',41);
     CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT,actor_staff_id INTEGER,action TEXT,target_type TEXT,target_id TEXT,details_json TEXT DEFAULT '{}',created_at TEXT DEFAULT CURRENT_TIMESTAMP);
     INSERT INTO audit_log(actor_staff_id,action,target_type,target_id,details_json) VALUES(7,'enquiry.status_updated','enquiry','41','{"to":"resolved","actor_username":"reception-a"}');
+    CREATE TABLE resolved_enquiries(
+      archive_id INTEGER PRIMARY KEY AUTOINCREMENT, original_enquiry_id INTEGER NOT NULL, original_message TEXT NOT NULL,
+      source TEXT NOT NULL, received_at TEXT NOT NULL, guest_name TEXT, guest_phone TEXT, guest_jid TEXT,
+      inbound_message_id TEXT, reply_text TEXT NOT NULL, replying_staff_id INTEGER, replying_staff_username TEXT NOT NULL,
+      reply_at TEXT NOT NULL, resolution_at TEXT NOT NULL, resolved_by_username TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE
+    );
+    CREATE TABLE resolved_enquiry_replies(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, archive_id INTEGER NOT NULL, staff_id INTEGER, staff_username TEXT NOT NULL,
+      message TEXT NOT NULL, delivery_status TEXT NOT NULL, delivery_provider TEXT NOT NULL, provider_message_id TEXT, created_at TEXT NOT NULL
+    );
+    INSERT INTO resolved_enquiries(original_enquiry_id,original_message,source,received_at,guest_name,guest_phone,guest_jid,inbound_message_id,reply_text,replying_staff_id,replying_staff_username,reply_at,resolution_at,resolved_by_username,idempotency_key)
+      VALUES(41,'Incoming question','whatsapp_business',CURRENT_TIMESTAMP,'Guest','263771234567','263771234567@s.whatsapp.net','message-41','Reply delivered',7,'reception-a',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'reception-a','request-key-0001');
+    INSERT INTO resolved_enquiry_replies(archive_id,staff_id,staff_username,message,delivery_status,delivery_provider,provider_message_id,created_at)
+      VALUES(1,7,'reception-a','Reply delivered','sent','evolution_api','provider-1',CURRENT_TIMESTAMP);
   `);
   const routes = { get: {}, post: {} };
   const app = { get: (path, ...handlers) => { routes.get[path] = handlers.at(-1); }, post: (path, ...handlers) => { routes.post[path] = handlers.at(-1); } };
@@ -29,16 +43,20 @@ function response() {
   return { code: 200, body: null, status(code) { this.code = code; return this; }, set() { return this; }, json(value) { this.body = value; return this; } };
 }
 
-test('resolved history returns Android fields and excludes handoff messages from reply text', async () => {
+test('resolved archive survives active enquiry deletion and returns complete reply history', async () => {
   const { db, routes } = fixture();
-  db.prepare("INSERT INTO whatsapp_reply_messages(enquiry_id,staff_id,staff_username,message,delivery_status,delivery_provider) VALUES(41,7,'reception-a','Reply delivered','sent','evolution_api')").run();
-  db.prepare("INSERT INTO whatsapp_reply_messages(enquiry_id,staff_id,staff_username,message,delivery_status,delivery_provider) VALUES(41,7,'reception-a','Fallback not sent','handoff','whatsapp_app_fallback')").run();
+  db.prepare('DELETE FROM enquiries WHERE id=41').run();
   const res = response();
   await routes.get['/api/staff/resolved-enquiries']({},res);
   assert.equal(res.code,200);
-  assert.equal(res.body.enquiries[0].id,41);
+  assert.equal(res.body.enquiries[0].original_enquiry_id,41);
   assert.equal(res.body.enquiries[0].reply_text,'Reply delivered');
   assert.equal(res.body.enquiries[0].replying_staff_username,'reception-a');
+  const detail = response();
+  await routes.get['/api/staff/resolved-enquiries/:id']({params:{id:'41'}},detail);
+  assert.equal(detail.code,200);
+  assert.equal(detail.body.enquiry.reply_history.length,1);
+  assert.equal(detail.body.enquiry.reply_history[0].provider_message_id,'provider-1');
   db.close();
 });
 

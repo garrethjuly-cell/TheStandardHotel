@@ -66,7 +66,7 @@ function applyClientIdentityMigration(db) {
       WHERE source = 'whatsapp_business' AND sender_phone IS NOT NULL AND TRIM(sender_phone) <> ''
       ORDER BY created_at ASC, id ASC
     `).all();
-    const update = db.prepare('UPDATE enquiries SET client_id = ? WHERE id = ? AND (client_id IS NULL OR client_id = '')');
+    const update = db.prepare("UPDATE enquiries SET client_id = ? WHERE id = ? AND (client_id IS NULL OR client_id = '')");
     for (const row of legacyRows) {
       const client = findOrCreateClient(db, row.sender_phone, row.sender_name, row.created_at);
       if (client) update.run(client.clientId, row.id);

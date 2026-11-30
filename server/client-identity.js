@@ -28,9 +28,65 @@ function ensureClientIdentitySchema(db) {
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
   `);
-  // CREATE TABLE IF NOT EXISTS does not add columns to an existing clients table.
-  ensureColumn(db, 'clients', 'display_name', 'TEXT');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_clients_display_name ON clients(display_name)');
+
+  // Older production installations may already have a clients table with a
+  // different layout. Add missing columns in place; never drop or replace it.
+  const clientColumns = {
+    id: 'INTEGER',
+    client_id: 'TEXT',
+    phone_normalized: 'TEXT',
+    phone_display: 'TEXT',
+    display_name: 'TEXT',
+    first_seen_at: 'TEXT',
+    last_seen_at: 'TEXT',
+    created_at: 'TEXT',
+    updated_at: 'TEXT'
+  };
+  for (const [column, definition] of Object.entries(clientColumns)) {
+    ensureColumn(db, 'clients', column, definition);
+  }
+
+  const rows = db.prepare('SELECT rowid AS __rowid__, * FROM clients ORDER BY rowid').all();
+  const usedClientIds = new Set();
+  const usedPhones = new Set();
+  let nextClientNumber = rows.reduce((max, row) => {
+    const match = String(row.client_id || '').match(/^SHR-(\\d+)$/);
+    return match ? Math.max(max, Number(match[1])) : max;
+  }, 0);
+  const updateClient = db.prepare(`
+    UPDATE clients SET id=?, client_id=?, phone_normalized=?, phone_display=?,
+      display_name=?, first_seen_at=?, last_seen_at=?, created_at=?, updated_at=?
+    WHERE rowid=?
+  `);
+  const now = new Date().toISOString();
+  for (const row of rows) {
+    const id = Number(row.id) || Number(row.__rowid__);
+    let clientId = typeof row.client_id === 'string' ? row.client_id.trim() : '';
+    if (!clientId || usedClientIds.has(clientId)) {
+      do { nextClientNumber += 1; clientId = `SHR-${nextClientNumber}`; }
+      while (usedClientIds.has(clientId));
+    }
+    usedClientIds.add(clientId);
+
+    const rawPhone = row.phone_normalized || row.phone_display || row.phone ||
+      row.phone_number || row.mobile || row.whatsapp_phone || row.whatsapp_number || '';
+    let phoneNormalized = normalizeInternationalPhone(String(rawPhone));
+    if (phoneNormalized && usedPhones.has(phoneNormalized)) phoneNormalized = null;
+    if (phoneNormalized) usedPhones.add(phoneNormalized);
+    const phoneDisplay = String(row.phone_display || (phoneNormalized ? `+${phoneNormalized}` : rawPhone || '')).trim();
+    const displayName = row.display_name || row.name || row.full_name || row.guest_name || row.customer_name || null;
+    const createdAt = row.created_at || row.created_on || now;
+    const firstSeenAt = row.first_seen_at || createdAt;
+    const lastSeenAt = row.last_seen_at || row.updated_at || createdAt || now;
+    const updatedAt = row.updated_at || createdAt || now;
+    updateClient.run(id, clientId, phoneNormalized, phoneDisplay, displayName, firstSeenAt, lastSeenAt, createdAt, updatedAt, row.__rowid__);
+  }
+
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_client_id_unique ON clients(client_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_phone_normalized_unique ON clients(phone_normalized);
+    CREATE INDEX IF NOT EXISTS idx_clients_display_name ON clients(display_name);
+  `);
   ensureColumn(db, 'enquiries', 'client_id', 'TEXT');
   ensureColumn(db, 'enquiries', 'whatsapp_message_timestamp', 'INTEGER');
   ensureColumn(db, 'enquiries', 'whatsapp_message_at', 'TEXT');
@@ -43,7 +99,7 @@ function findOrCreateClient(db, phone, displayName = null, seenAt = null) {
   const timestamp = typeof seenAt === 'string' && seenAt.trim() ? seenAt : null;
   db.prepare(`
     INSERT OR IGNORE INTO clients(client_id, phone_normalized, phone_display, display_name, first_seen_at, last_seen_at)
-    SELECT 'SHR-' || (COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'clients'), 0) + 1),
+    SELECT 'SHR-' || (SELECT COALESCE(MAX(CAST(SUBSTR(client_id, 5) AS INTEGER)), 0) + 1 FROM clients WHERE client_id GLOB 'SHR-[0-9]*'),
       ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP)
     WHERE NOT EXISTS (SELECT 1 FROM clients WHERE phone_normalized = ?)
   `).run(normalized, `+${normalized}`, displayName || null, timestamp, timestamp, normalized);

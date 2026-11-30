@@ -21,7 +21,7 @@ test('Evolution WhatsApp webhook authenticates, creates one enquiry/alarm, and d
   db.prepare('INSERT INTO enquiry_devices(device_id,staff_id,fcm_token,active) VALUES(?,?,?,1)').run('device-android-0002', 2, 'token-b');
   const request = {
     get: name => name.toLowerCase() === 'authorization' ? 'Bearer test-only-evolution-token' : undefined,
-    body: { event: 'messages.upsert', instance: 'test-instance', data: { key: { id: 'event-1', fromMe: false, remoteJid: '263771234567@s.whatsapp.net' }, message: { conversation: 'Please reserve a room.' } } }
+    body: { event: 'messages.upsert', instance: 'test-instance', data: { key: { id: 'event-1', fromMe: false, remoteJid: '263771234567@s.whatsapp.net' }, messageTimestamp: 1796032800, message: { conversation: '  Please reserve a room.  ' } } }
   };
   const invoke = async (req) => {
     const response = { code: 200, payload: null, status(code) { this.code = code; return this; }, set() { return this; }, json(value) { this.payload = value; return this; } };
@@ -34,6 +34,12 @@ test('Evolution WhatsApp webhook authenticates, creates one enquiry/alarm, and d
     assert.equal(first.payload.outcomes[0].accepted, true);
     assert.equal(first.payload.outcomes[0].duplicate, false);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM enquiries WHERE source='whatsapp_business'").get().n, 1);
+    const saved = db.prepare("SELECT message, client_id, whatsapp_message_timestamp, whatsapp_message_at, whatsapp_message_at_harare FROM enquiries WHERE source='whatsapp_business'").get();
+    assert.equal(saved.message, '  Please reserve a room.  ');
+    assert.equal(saved.client_id, 'SHR-1');
+    assert.equal(saved.whatsapp_message_timestamp, 1796032800);
+    assert.ok(saved.whatsapp_message_at);
+    assert.match(saved.whatsapp_message_at_harare, /^2026-/);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM enquiry_alarms').get().n, 2);
     const second = await invoke(request);
     assert.equal(second.payload.outcomes[0].duplicate, true);

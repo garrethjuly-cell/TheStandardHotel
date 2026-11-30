@@ -2,6 +2,7 @@
 
 const crypto = require('crypto');
 const { applyEnquiryAccountabilityMigration } = require('./enquiry-accountability-migration');
+const { applyClientIdentityMigration, findOrCreateClient, normalizeInternationalPhone } = require('./client-identity');
 
 function safeBearerMatch(header, expected) {
   if (typeof header !== 'string' || typeof expected !== 'string' || !expected) return false;
@@ -14,7 +15,9 @@ function extractMessage(data) {
   const key = data && data.key;
   if (!key || key.fromMe === true) return null;
   const remoteJid = String(key.remoteJid || '');
-  if (!remoteJid || remoteJid.endsWith('@g.us') || remoteJid === 'status@broadcast') return null;
+  if (!remoteJid || /@(g\.us|newsletter|broadcast)$/i.test(remoteJid) || remoteJid === 'status@broadcast') return null;
+  if (!remoteJid.endsWith('@s.whatsapp.net') && !remoteJid.endsWith('@lid')) return null;
+  if (key.isGroup === true || data.messageStubType || data.messageStubParameters) return null;
   const message = data.message || {};
   const text = message.conversation
     || message.extendedTextMessage?.text
@@ -24,16 +27,18 @@ function extractMessage(data) {
     || message.buttonsResponseMessage?.selectedDisplayText
     || message.listResponseMessage?.title
     || message.templateButtonReplyMessage?.selectedDisplayText;
-  const body = typeof text === 'string' ? text.trim() : '';
-  if (!body) return null;
+  const body = typeof text === 'string' ? text : '';
+  if (!body.trim()) return null;
+  if (message.protocolMessage || message.call || message.senderKeyDistributionMessage) return null;
   const phoneCandidates = [key.senderPn, data.senderPn, key.remoteJidAlt, data.remoteJidAlt, remoteJid];
   let senderPhone = null;
   for (const candidate of phoneCandidates) {
     if (typeof candidate !== 'string' || !candidate.trim() || /@(lid|g\.us|broadcast)$/i.test(candidate.trim())) continue;
     const userPart = candidate.trim().split('@')[0].split(':')[0];
     const digits = userPart.replace(/\D/g, '');
-    if (digits.length >= 8 && digits.length <= 15) { senderPhone = digits; break; }
+    if (normalizeInternationalPhone(digits)) { senderPhone = digits; break; }
   }
+  if (!senderPhone) return null;
   return {
     eventId: String(key.id || ''),
     remoteJid,
@@ -41,9 +46,19 @@ function extractMessage(data) {
     senderPhone,
     senderName: String(data.pushName || data.pushname || data.notifyName || data.senderName || '').trim().slice(0, 160) || null,
     senderJid: remoteJid.slice(0, 200),
-    message: body.slice(0, 2000),
-    timestamp: data.messageTimestamp || data.messageTimestamp?.low || null
+    message: body,
+    timestamp: (() => { const value = data.messageTimestamp && typeof data.messageTimestamp === 'object' ? data.messageTimestamp.low : data.messageTimestamp; const number = Number(value); return Number.isFinite(number) && number > 0 ? Math.floor(number) : null; })()
   };
+}
+
+function formatHarareTimestamp(epochSeconds) {
+  if (!Number.isFinite(Number(epochSeconds)) || Number(epochSeconds) <= 0) return null;
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Harare', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+  }).formatToParts(new Date(Number(epochSeconds) * 1000));
+  const value = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return `${value.year}-${value.month}-${value.day} ${value.hour}:${value.minute}:${value.second}`;
 }
 
 function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
@@ -87,6 +102,7 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
     CREATE INDEX IF NOT EXISTS idx_enquiry_devices_staff ON enquiry_devices(staff_id, active);
   `);
   applyEnquiryAccountabilityMigration(db);
+  applyClientIdentityMigration(db);
   }
 
   app.post('/webhook/whatsapp', async (req, res) => {
@@ -119,20 +135,24 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
         const result = db.transaction(() => {
           const existing = db.prepare('SELECT enquiry_id FROM whatsapp_webhook_events WHERE event_id = ?').get(eventId);
           if (existing) return { duplicate: true, id: Number(existing.enquiry_id), deviceCount: 0 };
-          const created = db.prepare(`INSERT INTO enquiries(message,status,source,sender_name,sender_phone,sender_jid) VALUES(?,'new','whatsapp_business',?,?,?)`).run(parsed.message, parsed.senderName || null, parsed.senderPhone || null, parsed.senderJid || null);
+          const client = findOrCreateClient(db, parsed.senderPhone, parsed.senderName);
+          const messageAt = parsed.timestamp ? new Date(parsed.timestamp * 1000).toISOString() : null;
+          const messageAtHarare = formatHarareTimestamp(parsed.timestamp);
+          const created = db.prepare(`INSERT INTO enquiries(message,status,source,sender_name,sender_phone,sender_jid,client_id,whatsapp_message_timestamp,whatsapp_message_at,whatsapp_message_at_harare) VALUES(?,'new','whatsapp_business',?,?,?,?,?,?,?)`)
+            .run(parsed.message, parsed.senderName || null, parsed.senderPhone || null, parsed.senderJid || null, client?.clientId || null, parsed.timestamp, messageAt, messageAtHarare);
           const enquiryId = Number(created.lastInsertRowid);
           const devices = db.prepare('SELECT device_id FROM enquiry_devices WHERE active = 1').all();
           const addAlarm = db.prepare('INSERT OR IGNORE INTO enquiry_alarms(enquiry_id,device_id) VALUES(?,?)');
           for (const device of devices) addAlarm.run(enquiryId, device.device_id);
           db.prepare('INSERT INTO whatsapp_webhook_events(event_id,enquiry_id) VALUES(?,?)').run(eventId, enquiryId);
           if (typeof writeAudit === 'function') writeAudit(null, 'enquiry.created', 'enquiry', enquiryId, { source: 'whatsapp_business' });
-          return { duplicate: false, id: enquiryId, deviceCount: devices.length };
+          return { duplicate: false, id: enquiryId, deviceCount: devices.length, clientId: client?.clientId || null };
         }).immediate();
 
         if (!result.duplicate) {
           try {
             const tokens = db.prepare('SELECT fcm_token FROM enquiry_devices WHERE active = 1').all().map(row => row.fcm_token);
-            const delivery = await sendEnquiryNotifications(tokens, { id: result.id, message: parsed.message, status: 'new', senderName: parsed.senderName, senderPhone: parsed.senderPhone });
+            const delivery = await sendEnquiryNotifications(tokens, { id: result.id, message: parsed.message, status: 'new', senderName: parsed.senderName, senderPhone: parsed.senderPhone, clientId: result.clientId });
             for (const token of delivery.invalidTokens || []) {
               db.prepare('UPDATE enquiry_devices SET active=0, updated_at=CURRENT_TIMESTAMP WHERE fcm_token=?').run(token);
             }
@@ -151,4 +171,4 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
   });
 }
 
-module.exports = { installWhatsAppWebhook };
+module.exports = { installWhatsAppWebhook, extractMessage, formatHarareTimestamp };

@@ -3,9 +3,9 @@
 function normalizeInternationalPhone(value) {
   if (typeof value !== 'string') return null;
   const raw = value.trim();
-  if (!raw || /@(lid|g\\.us|broadcast)$/i.test(raw)) return null;
+  if (!raw || /@(lid|g\.us|broadcast)$/i.test(raw)) return null;
   const candidate = raw.split('@')[0].split(':')[0];
-  const digits = candidate.replace(/\\D/g, '');
+  const digits = candidate.replace(/\D/g, '');
   return digits.length >= 8 && digits.length <= 15 ? digits : null;
 }
 

@@ -27,8 +27,10 @@ function ensureClientIdentitySchema(db) {
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
-    CREATE INDEX IF NOT EXISTS idx_clients_display_name ON clients(display_name);
   `);
+  // CREATE TABLE IF NOT EXISTS does not add columns to an existing clients table.
+  ensureColumn(db, 'clients', 'display_name', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_clients_display_name ON clients(display_name)');
   ensureColumn(db, 'enquiries', 'client_id', 'TEXT');
   ensureColumn(db, 'enquiries', 'whatsapp_message_timestamp', 'INTEGER');
   ensureColumn(db, 'enquiries', 'whatsapp_message_at', 'TEXT');

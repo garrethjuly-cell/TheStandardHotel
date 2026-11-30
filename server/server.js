@@ -12,6 +12,7 @@ const { verifyPassword, hashPassword } = require('./auth-security');
 const { sendEnquiryNotifications, sendEnquiryAlarmControl } = require('./push-notifications');
 const { installResetManager } = require('./reset-manager');
 const { installEnquiryCleanup } = require('./enquiry-cleanup');
+const { installDatabaseBackupRoute } = require('./database-backup');
 const { DEVICE_ID_PATTERN, DeviceRegistrationError, getDeviceAlarmState, updateEnquiryStatus, dismissDeviceAlarm } = require('./enquiry-alarm-service');
 const { installWhatsAppWebhook } = require('./whatsapp-webhook');
 const { installWhatsAppReply } = require('./whatsapp-reply');
@@ -839,6 +840,9 @@ installResetManager(app, db, requireAuth, writeAudit);
 installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit);
 installWhatsAppReply(app, db, requireRole, writeAudit);
 installEnquiryCleanup(app, db, requireAuth, writeAudit);
+// One-time recovery export: developer-only, rate-limited, private temp file,
+// SQLite-consistent snapshot with an integrity check before download.
+installDatabaseBackupRoute(app, db, requireRole, writeAudit);
 function textField(value, max, field, { required = false } = {}) {
   if (typeof value !== 'string') throw new Error(`${field} must be text.`);
   const v = value.trim();

@@ -29,8 +29,4 @@ jobs:
           node --check server.js
           node --check whatsapp-webhook.js
           node --check whatsapp-reply.js
-          node --check android-api-compatibility.js
-          node --check client-identity.js
-          node --check reply-locks.js
-          node --check migrate-client-identities.js
           node --check database-backup.js

@@ -139,7 +139,7 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
           const messageAt = parsed.timestamp ? new Date(parsed.timestamp * 1000).toISOString() : null;
           const messageAtHarare = formatHarareTimestamp(parsed.timestamp);
           const created = db.prepare(`INSERT INTO enquiries(message,status,source,sender_name,sender_phone,sender_jid,client_id,whatsapp_message_timestamp,whatsapp_message_at,whatsapp_message_at_harare) VALUES(?,'new','whatsapp_business',?,?,?,?,?,?,?)`)
-            .run(parsed.message, parsed.senderName || null, parsed.senderPhone || null, parsed.senderJid || null, client?.clientId || null, parsed.timestamp, messageAt, messageAtHarare);
+            .run(parsed.message, parsed.senderName || null, parsed.senderPhone || null, parsed.senderJid || null, client?.id || null, parsed.timestamp, messageAt, messageAtHarare);
           const enquiryId = Number(created.lastInsertRowid);
           const devices = db.prepare('SELECT device_id FROM enquiry_devices WHERE active = 1').all();
           const addAlarm = db.prepare('INSERT OR IGNORE INTO enquiry_alarms(enquiry_id,device_id) VALUES(?,?)');

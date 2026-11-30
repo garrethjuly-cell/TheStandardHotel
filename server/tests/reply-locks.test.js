@@ -13,6 +13,7 @@ function setup() {
     CREATE TABLE enquiry_devices(device_id TEXT PRIMARY KEY, staff_id INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1);
     INSERT INTO enquiry_devices VALUES('device-00000001',1,1),('device-00000002',2,1);
     CREATE TABLE enquiries(id INTEGER PRIMARY KEY, source TEXT NOT NULL, status TEXT NOT NULL);
+    CREATE TABLE whatsapp_reply_attempts(id INTEGER PRIMARY KEY, enquiry_id INTEGER NOT NULL, state TEXT NOT NULL);
     INSERT INTO enquiries VALUES(77,'whatsapp_business','new');
   `);
   const routes = { get: {}, post: {} };

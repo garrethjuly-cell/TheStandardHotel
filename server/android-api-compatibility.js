@@ -50,7 +50,8 @@ function installAndroidCompatibility(app, db, requireRole, writeAudit, fetchImpl
         const enquiries = db.prepare(`
           SELECT archive_id, original_enquiry_id, original_message, source, received_at,
             guest_name, guest_phone, reply_text, replying_staff_id, replying_staff_username,
-            reply_at, resolution_at, resolved_by_username, inbound_message_id
+            reply_at, resolution_at, resolved_by_username, inbound_message_id, client_id,
+            whatsapp_message_timestamp, whatsapp_message_at, whatsapp_message_at_harare
           FROM resolved_enquiries
           ORDER BY resolution_at DESC, archive_id DESC
           LIMIT 500
@@ -73,7 +74,8 @@ function installAndroidCompatibility(app, db, requireRole, writeAudit, fetchImpl
         const enquiry = db.prepare(`
           SELECT archive_id, original_enquiry_id, original_message, source, received_at,
             guest_name, guest_phone, guest_jid, inbound_message_id, reply_text,
-            replying_staff_id, replying_staff_username, reply_at, resolution_at, resolved_by_username
+            replying_staff_id, replying_staff_username, reply_at, resolution_at, resolved_by_username,
+            client_id, whatsapp_message_timestamp, whatsapp_message_at, whatsapp_message_at_harare
           FROM resolved_enquiries
           WHERE original_enquiry_id = ?
           ORDER BY archive_id DESC LIMIT 1

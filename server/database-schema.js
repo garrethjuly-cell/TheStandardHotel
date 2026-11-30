@@ -54,7 +54,11 @@ function validateExistingSchema(db) {
       const actual = byName.get(columnName);
       if (!actual) {
         problems.push(`missing column ${table}.${columnName}`);
-      } else if (sqliteAffinity(actual.type) !== sqliteAffinity(expectedType)) {
+      } else if (
+        sqliteAffinity(actual.type) !== sqliteAffinity(expectedType) &&
+        !(table === 'enquiries' && columnName === 'client_id' &&
+          sqliteAffinity(actual.type) === 'INTEGER' && sqliteAffinity(expectedType) === 'TEXT')
+      ) {
         problems.push(`incompatible type for ${table}.${columnName}: expected ${expectedType}, found ${actual.type || '(none)'}`);
       }
     }

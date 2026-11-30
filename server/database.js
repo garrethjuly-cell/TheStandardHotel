@@ -1,18 +1,38 @@
 const Database = require('./sqlite-adapter');
 const path = require('path');
-const fs = require('fs');
+const { resolveDatabasePath } = require('./database-path');
+const { validateExistingSchema } = require('./database-schema');
 
-const dataDir = path.join(__dirname, 'data');
-fs.mkdirSync(dataDir, { recursive: true });
+// In production this path must already exist on the mounted persistent volume.
+// The resolver fails closed before SQLite is opened; production does not run
+// directory creation, schema initialization, migrations or seed statements.
+const databasePath = resolveDatabasePath();
+if (process.env.NODE_ENV !== 'production') {
+  require('fs').mkdirSync(path.dirname(databasePath), { recursive: true });
+}
+const db = new Database(databasePath);
 
-const db = new Database(path.join(dataDir, 'hotel.db'));
+// Production must use the complete pre-existing hotel schema. This validation is
+// read-only and happens before any startup DDL, migration, seed or journal-mode
+// change. Production never auto-initializes or upgrades a database.
+if (process.env.NODE_ENV === 'production') {
+  try {
+    validateExistingSchema(db);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
 
-const roomsTableBeforeInit = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='rooms'").get();
+// This is connection-local and does not alter the database schema or contents.
+db.pragma('foreign_keys = ON');
+
+if (process.env.NODE_ENV !== 'production') {
+  const roomsTableBeforeInit = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='rooms'").get();
 const roomsColumnsBeforeInit = roomsTableBeforeInit ? db.prepare('PRAGMA table_info(rooms)').all().map(column => column.name) : [];
 const needsInventoryMigration = Boolean(roomsTableBeforeInit && !roomsColumnsBeforeInit.includes('inventory_count'));
 
 db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS staff (
@@ -193,5 +213,7 @@ const seedAddon = db.prepare(`INSERT OR IGNORE INTO addons (id, name, price, act
   ['late', 'Late check-out', 30],
   ['celebration', 'Celebration setup', 55]
 ].forEach(addon => seedAddon.run(...addon));
+
+}
 
 module.exports = db;

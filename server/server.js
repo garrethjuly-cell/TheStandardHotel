@@ -15,6 +15,7 @@ const { installEnquiryCleanup } = require('./enquiry-cleanup');
 const { DEVICE_ID_PATTERN, DeviceRegistrationError, getDeviceAlarmState, updateEnquiryStatus, dismissDeviceAlarm, dismissAllDeviceAlarms } = require('./enquiry-alarm-service');
 const { installWhatsAppWebhook } = require('./whatsapp-webhook');
 const { installWhatsAppReply } = require('./whatsapp-reply');
+const { installAndroidCompatibility } = require('./android-api-compatibility');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -837,6 +838,7 @@ installResetManager(app, db, requireAuth, writeAudit);
 
 // Evolution API inbound WhatsApp webhook; writes into the existing enquiries and alarm system.
 installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit);
+installAndroidCompatibility(app, db, requireRole, writeAudit);
 installWhatsAppReply(app, db, requireRole, writeAudit);
 installEnquiryCleanup(app, db, requireAuth, writeAudit);
 function textField(value, max, field, { required = false } = {}) {
@@ -1743,6 +1745,9 @@ app.get(
           e.acknowledged_at,
           e.acknowledged_by_staff_id,
           COALESCE(e.acknowledged_by_username, ack_staff.username) AS acknowledged_by_username,
+          (SELECT r.message FROM whatsapp_reply_messages r WHERE r.enquiry_id = e.id AND r.delivery_status = 'sent' ORDER BY r.id DESC LIMIT 1) AS reply_text,
+          (SELECT r.staff_username FROM whatsapp_reply_messages r WHERE r.enquiry_id = e.id AND r.delivery_status = 'sent' ORDER BY r.id DESC LIMIT 1) AS replying_staff_username,
+          (SELECT r.created_at FROM whatsapp_reply_messages r WHERE r.enquiry_id = e.id AND r.delivery_status = 'sent' ORDER BY r.id DESC LIMIT 1) AS reply_at,
           (
             SELECT COUNT(*)
             FROM enquiry_alarms a
@@ -1786,7 +1791,10 @@ app.get(
     const enquiry = db.prepare(`
       SELECT e.id, e.message, e.sender_name, e.sender_phone, e.sender_jid, e.status, e.source, e.created_at, e.updated_at,
         e.acknowledged_at, e.acknowledged_by_staff_id,
-        COALESCE(e.acknowledged_by_username, ack_staff.username) AS acknowledged_by_username
+        COALESCE(e.acknowledged_by_username, ack_staff.username) AS acknowledged_by_username,
+        (SELECT r.message FROM whatsapp_reply_messages r WHERE r.enquiry_id = e.id AND r.delivery_status = 'sent' ORDER BY r.id DESC LIMIT 1) AS reply_text,
+        (SELECT r.staff_username FROM whatsapp_reply_messages r WHERE r.enquiry_id = e.id AND r.delivery_status = 'sent' ORDER BY r.id DESC LIMIT 1) AS replying_staff_username,
+        (SELECT r.created_at FROM whatsapp_reply_messages r WHERE r.enquiry_id = e.id AND r.delivery_status = 'sent' ORDER BY r.id DESC LIMIT 1) AS reply_at
       FROM enquiries e
       LEFT JOIN staff ack_staff ON ack_staff.id = e.acknowledged_by_staff_id
       WHERE e.id = ?

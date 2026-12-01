@@ -1,18 +1,21 @@
 'use strict';
-// Railway's filesystem is wiped on every deploy. If a volume is attached, keep the
-// SQLite database and CMS uploads on it by symlinking them into the volume.
+// Railway's filesystem is wiped on every deploy. The production SQLite file
+// already lives at <volume>/hotel.db, so the application's server/data
+// directory must point to the VOLUME ROOT (not a nested "db" directory).
+// This keeps login, sessions, enquiries and hotel data on the existing DB.
 const fs = require('fs');
 const path = require('path');
 
 function persist(volumeSubdir, appDir) {
   const vol = process.env.RAILWAY_VOLUME_MOUNT_PATH;
   if (!vol) return;
-  const target = path.join(vol, volumeSubdir);
+  const target = path.resolve(vol, volumeSubdir);
   fs.mkdirSync(target, { recursive: true });
   let stat = null;
   try { stat = fs.lstatSync(appDir); } catch (_) {}
   if (stat && stat.isSymbolicLink()) return;
   if (stat && stat.isDirectory()) {
+    // Never copy an empty/new application database over an existing volume.
     if (fs.readdirSync(target).length === 0) fs.cpSync(appDir, target, { recursive: true });
     fs.rmSync(appDir, { recursive: true, force: true });
   }
@@ -20,6 +23,8 @@ function persist(volumeSubdir, appDir) {
   fs.symlinkSync(target, appDir, 'dir');
 }
 
-persist('db', path.join(__dirname, 'server', 'data'));
+// server/database.js opens server/data/hotel.db. Point that directory at
+// /app/data so it resolves to the existing /app/data/hotel.db file.
+persist('.', path.join(__dirname, 'server', 'data'));
 persist('uploads', path.join(__dirname, 'assets', 'uploads'));
 require('./server/server.js');

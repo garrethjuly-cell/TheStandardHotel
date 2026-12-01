@@ -3,7 +3,7 @@
 const crypto = require('crypto');
 
 const DEVICE_ID_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
-const LOCK_LEASE_SECONDS = 45;
+const LOCK_LEASE_SECONDS = 120; // Recover abandoned composers after two minutes without a heartbeat.
 
 function ensureReplyLockSchema(db) {
   // Older production databases may already have this table without the token
@@ -23,6 +23,7 @@ function ensureReplyLockSchema(db) {
     `);
   } else {
     const columns = db.prepare('PRAGMA table_info(enquiry_reply_locks)').all();
+    if (!columns.some(column => column.name === 'started_at')) db.exec('ALTER TABLE enquiry_reply_locks ADD COLUMN started_at TEXT');
     if (!columns.some(column => column.name === 'lock_token')) {
       db.exec('ALTER TABLE enquiry_reply_locks ADD COLUMN lock_token TEXT');
     }
@@ -38,14 +39,18 @@ function ensureReplyLockSchema(db) {
   db.exec('CREATE INDEX IF NOT EXISTS idx_enquiry_reply_locks_expiry ON enquiry_reply_locks(expires_at)');
 }
 
-function getActiveReplyLock(db, enquiryId) {
+function getActiveReplyLock(db, enquiryId, writeAudit = null) {
+  const expired = db.prepare(`SELECT l.enquiry_id,l.staff_id,l.device_id,s.username AS staff_username,l.started_at FROM enquiry_reply_locks l LEFT JOIN staff s ON s.id=l.staff_id WHERE l.enquiry_id=? AND l.expires_at<=CURRENT_TIMESTAMP`).get(enquiryId);
+  if (expired) {
+    db.prepare('DELETE FROM enquiry_reply_locks WHERE enquiry_id=? AND expires_at<=CURRENT_TIMESTAMP').run(enquiryId);
+    if (typeof writeAudit === 'function') writeAudit(expired.staff_id, 'enquiry.reply_typing_stopped', 'enquiry', enquiryId, { actor_username: expired.staff_username || null, reason: 'lease_expired', started_at: expired.started_at || null });
+  }
   const row = db.prepare(`
     SELECT l.enquiry_id, l.staff_id, l.device_id, l.lock_token, l.expires_at, s.username AS staff_username
     FROM enquiry_reply_locks l
     LEFT JOIN staff s ON s.id = l.staff_id
     WHERE l.enquiry_id = ? AND l.expires_at > CURRENT_TIMESTAMP
   `).get(enquiryId);
-  db.prepare('DELETE FROM enquiry_reply_locks WHERE enquiry_id = ? AND expires_at <= CURRENT_TIMESTAMP').run(enquiryId);
   return row || null;
 }
 
@@ -53,7 +58,7 @@ function isRegisteredDevice(db, staffId, deviceId) {
   return Boolean(db.prepare('SELECT 1 FROM enquiry_devices WHERE device_id=? AND staff_id=? AND active=1').get(deviceId, staffId));
 }
 
-function installReplyLockRoutes(app, db, requireRole) {
+function installReplyLockRoutes(app, db, requireRole, writeAudit = null) {
   ensureReplyLockSchema(db);
 
   app.get('/api/staff/enquiries/:id/reply-lock',
@@ -66,7 +71,7 @@ function installReplyLockRoutes(app, db, requireRole) {
       if (!DEVICE_ID_PATTERN.test(deviceId)) return res.status(400).json({ success: false, error: 'A valid registered device ID is required.' });
       try {
         if (!isRegisteredDevice(db, req.session.staff.id, deviceId)) return res.status(403).json({ success: false, error: 'This device is not registered to your staff account.' });
-        const lock = getActiveReplyLock(db, id);
+        const lock = getActiveReplyLock(db, id, writeAudit);
         if (!lock) return res.json({ success: true, locked: false });
         const ownedByYou = Number(lock.staff_id) === Number(req.session.staff.id) && lock.device_id === deviceId;
         return res.json({
@@ -104,11 +109,13 @@ function installReplyLockRoutes(app, db, requireRole) {
         if (!replyableSource || enquiry.status === 'resolved') return res.status(409).json({ success: false, error: 'This enquiry cannot be locked for a WhatsApp reply. A valid guest phone number is required.' });
 
         const result = db.transaction(() => {
-          const current = getActiveReplyLock(db, id);
+          const current = getActiveReplyLock(db, id, writeAudit);
           if (action === 'release') {
             if (!token) return { released: false, reason: 'LOCK_TOKEN_REQUIRED' };
+            const owned = db.prepare('SELECT started_at FROM enquiry_reply_locks WHERE enquiry_id=? AND staff_id=? AND device_id=? AND lock_token=? AND expires_at>CURRENT_TIMESTAMP').get(id, req.session.staff.id, deviceId, token);
             const deleted = db.prepare('DELETE FROM enquiry_reply_locks WHERE enquiry_id=? AND staff_id=? AND device_id=? AND lock_token=?')
               .run(id, req.session.staff.id, deviceId, token);
+            if (deleted.changes === 1 && owned && typeof writeAudit === 'function') writeAudit(req.session.staff.id, 'enquiry.reply_typing_stopped', 'enquiry', id, { actor_username: req.session.staff.username, started_at: owned.started_at || null, reason: 'composer_closed' });
             return { released: deleted.changes === 1 };
           }
 
@@ -131,9 +138,10 @@ function installReplyLockRoutes(app, db, requireRole) {
           }
           const lockToken = crypto.randomBytes(24).toString('hex');
           db.prepare(`
-            INSERT INTO enquiry_reply_locks(enquiry_id,staff_id,device_id,lock_token,expires_at)
-            VALUES(?,?,?,?,datetime('now', '+${LOCK_LEASE_SECONDS} seconds'))
+            INSERT INTO enquiry_reply_locks(enquiry_id,staff_id,device_id,lock_token,expires_at,started_at)
+            VALUES(?,?,?,?,datetime('now', '+${LOCK_LEASE_SECONDS} seconds'),CURRENT_TIMESTAMP)
           `).run(id, req.session.staff.id, deviceId, lockToken);
+          if (typeof writeAudit === 'function') writeAudit(req.session.staff.id, 'enquiry.reply_typing_started', 'enquiry', id, { actor_username: req.session.staff.username, device_id: deviceId });
           return { acquired: true, lock_token: lockToken, expires_in_seconds: LOCK_LEASE_SECONDS };
         }).immediate();
 

@@ -115,7 +115,7 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
           }
           try {
             writeAudit(req.session.staff.id, 'enquiry.whatsapp_reply_sent', 'enquiry', id, {
-              actor_username: req.session.staff.username, channel: 'evolution_api', message_length: message.length
+              actor_username: req.session.staff.username, channel: 'evolution_api', message_length: message.length, reply_text: message
             });
           } catch (auditError) {
             console.error('[WhatsApp reply] Audit write failed:', auditError.message);

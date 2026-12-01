@@ -185,7 +185,7 @@
     var phone = phoneInput.value.trim();
     var message = messageInput.value.trim();
 
-    if (phone.replace(/[^\d]/g, '').length < 7) {
+    if (phone.replace(/[^\d]/g, '').length < 8) {
       status.textContent = 'Please enter a valid phone number.';
       status.className = 'wa-status error';
       phoneInput.focus();
@@ -223,6 +223,7 @@
         cache: 'no-store',
         body: JSON.stringify({
           message: enquiryText,
+          sender_phone: phone,
           source: 'website_whatsapp_popup'
         })
       });

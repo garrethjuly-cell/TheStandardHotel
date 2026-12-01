@@ -834,7 +834,7 @@ installResetManager(app, db, requireAuth, writeAudit);
 // Evolution API inbound WhatsApp webhook; writes into the existing enquiries and alarm system.
 installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit);
 installWhatsAppReply(app, db, requireRole, writeAudit);
-installReplyLockRoutes(app, db, requireRole);
+installReplyLockRoutes(app, db, requireRole, writeAudit);
 installEnquiryCleanup(app, db, requireAuth, writeAudit);
 function textField(value, max, field, { required = false } = {}) {
   if (typeof value !== 'string') throw new Error(`${field} must be text.`);
@@ -1816,10 +1816,30 @@ app.get(
       ORDER BY a.id
     `).all(id);
 
+    const historyRows = db.prepare(`
+      SELECT a.id, a.action, a.details_json, a.created_at,
+        COALESCE(json_extract(a.details_json, '$.actor_username'), s.username) AS staff_username
+      FROM audit_log a
+      LEFT JOIN staff s ON s.id = a.actor_staff_id
+      WHERE a.target_type = 'enquiry' AND a.target_id = ?
+        AND a.action IN (
+          'enquiry.created','enquiry.acknowledged','enquiry.status_updated',
+          'enquiry.alarm_dismissed','enquiry.reply_typing_started',
+          'enquiry.reply_typing_stopped','enquiry.reply_typing_finished',
+          'enquiry.whatsapp_reply_sent','enquiry.whatsapp_reply_handoff'
+        )
+      ORDER BY a.id ASC
+    `).all(String(id)).map(row => {
+      let details = {};
+      try { details = JSON.parse(row.details_json || '{}'); } catch {}
+      return { id: row.id, action: row.action, staff_username: row.staff_username || null, created_at: row.created_at, details };
+    });
+
     return res.json({
       success: true,
       enquiry,
-      alarms
+      alarms,
+      history: historyRows
     });
   }
 );

@@ -18,6 +18,7 @@ function ensureReplyLockSchema(db) {
         device_id TEXT NOT NULL,
         lock_token TEXT NOT NULL UNIQUE,
         expires_at TEXT NOT NULL,
+        started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
     `);

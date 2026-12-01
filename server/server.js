@@ -1595,7 +1595,7 @@ app.post('/api/public/enquiries', enquiryPublicRateLimit, async (req, res) => {
 
   const cleanMessage = message.trim();
   const rawPhone = typeof req.body?.sender_phone === 'string' ? req.body.sender_phone.trim() : '';
-  const phoneDigits = rawPhone.replace(/\\D/g, '');
+  const phoneDigits = rawPhone.replace(/\D/g, '');
   const senderPhone = phoneDigits.length >= 8 && phoneDigits.length <= 15 ? phoneDigits : null;
 
   if (!cleanMessage || cleanMessage.length > 2000) {

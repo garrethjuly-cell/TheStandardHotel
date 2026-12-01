@@ -1,5 +1,7 @@
 'use strict';
 
+const { getActiveReplyLock } = require('./reply-locks');
+
 function normalizeWhatsAppPhone(value) {
   if (typeof value !== 'string') return null;
   const raw = value.trim();
@@ -87,7 +89,24 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
           return res.status(422).json({ success: false, error: 'This enquiry has no valid WhatsApp phone number. The reply cannot be addressed.' });
         }
 
-        const delivery = await sendText({ phone, message });
+        const lockToken = typeof req.body?.lock_token === 'string' ? req.body.lock_token : '';
+        const deviceId = typeof req.body?.device_id === 'string' ? req.body.device_id : '';
+        if (!lockToken || !deviceId) {
+          return res.status(409).json({ success: false, error: 'Acquire the shared reply lock before sending.', code: 'REPLY_LOCK_REQUIRED' });
+        }
+        const activeLock = getActiveReplyLock(db, id);
+        if (!activeLock || Number(activeLock.staff_id) !== Number(req.session.staff.id) ||
+            activeLock.device_id !== deviceId || activeLock.lock_token !== lockToken) {
+          return res.status(409).json({ success: false, error: 'This device no longer owns the reply lock. Reopen the reply composer.', code: 'REPLY_LOCKED' });
+        }
+
+        let delivery;
+        try {
+          delivery = await sendText({ phone, message });
+        } finally {
+          db.prepare('DELETE FROM enquiry_reply_locks WHERE enquiry_id=? AND staff_id=? AND device_id=? AND lock_token=?')
+            .run(id, req.session.staff.id, deviceId, lockToken);
+        }
         if (delivery.sent) {
           try {
             writeAudit(req.session.staff.id, 'enquiry.whatsapp_reply_sent', 'enquiry', id, {

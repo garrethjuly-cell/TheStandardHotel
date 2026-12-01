@@ -77,8 +77,10 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
       try {
         const enquiry = db.prepare('SELECT id, source, sender_phone FROM enquiries WHERE id = ?').get(id);
         if (!enquiry) return res.status(404).json({ success: false, error: 'Enquiry not found.' });
-        if (enquiry.source !== 'whatsapp_business') {
-          return res.status(422).json({ success: false, error: 'Replies are available only for WhatsApp enquiries.' });
+        const replyableSource = enquiry.source === 'whatsapp_business' ||
+          (enquiry.source === 'website' && Boolean(normalizeWhatsAppPhone(enquiry.sender_phone || '')));
+        if (!replyableSource) {
+          return res.status(422).json({ success: false, error: 'Replies require a WhatsApp enquiry or a website enquiry with a valid guest phone number.' });
         }
         const phone = normalizeWhatsAppPhone(enquiry.sender_phone || '');
         if (!phone) {

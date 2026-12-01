@@ -15,6 +15,7 @@ const { installEnquiryCleanup } = require('./enquiry-cleanup');
 const { DEVICE_ID_PATTERN, DeviceRegistrationError, getDeviceAlarmState, updateEnquiryStatus, dismissDeviceAlarm } = require('./enquiry-alarm-service');
 const { installWhatsAppWebhook } = require('./whatsapp-webhook');
 const { installWhatsAppReply } = require('./whatsapp-reply');
+const { installReplyLockRoutes } = require('./reply-locks');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -833,6 +834,7 @@ installResetManager(app, db, requireAuth, writeAudit);
 // Evolution API inbound WhatsApp webhook; writes into the existing enquiries and alarm system.
 installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit);
 installWhatsAppReply(app, db, requireRole, writeAudit);
+installReplyLockRoutes(app, db, requireRole);
 installEnquiryCleanup(app, db, requireAuth, writeAudit);
 function textField(value, max, field, { required = false } = {}) {
   if (typeof value !== 'string') throw new Error(`${field} must be text.`);
@@ -1592,6 +1594,9 @@ app.post('/api/public/enquiries', enquiryPublicRateLimit, async (req, res) => {
   }
 
   const cleanMessage = message.trim();
+  const rawPhone = typeof req.body?.sender_phone === 'string' ? req.body.sender_phone.trim() : '';
+  const phoneDigits = rawPhone.replace(/\\D/g, '');
+  const senderPhone = phoneDigits.length >= 8 && phoneDigits.length <= 15 ? phoneDigits : null;
 
   if (!cleanMessage || cleanMessage.length > 2000) {
     return res.status(400).json({
@@ -1600,12 +1605,16 @@ app.post('/api/public/enquiries', enquiryPublicRateLimit, async (req, res) => {
     });
   }
 
+  if (rawPhone && !senderPhone) {
+    return res.status(400).json({ success: false, error: 'Please enter a valid phone number.' });
+  }
+
   try {
     const createEnquiry = db.transaction(() => {
       const result = db.prepare(`
-        INSERT INTO enquiries (message, status, source)
-        VALUES (?, 'new', 'website')
-      `).run(cleanMessage);
+        INSERT INTO enquiries (message, sender_phone, status, source)
+        VALUES (?, ?, 'new', 'website')
+      `).run(cleanMessage, senderPhone);
 
       const enquiryId = Number(result.lastInsertRowid);
 

@@ -107,4 +107,52 @@ function dismissDeviceAlarm(db, writeAudit, staffId, enquiryId, deviceId, actorU
   return tx.immediate();
 }
 
-module.exports = { DEVICE_ID_PATTERN, DeviceRegistrationError, getDeviceAlarmState, updateEnquiryStatus, dismissDeviceAlarm };
+
+function dismissAllDeviceAlarms(db, writeAudit, staffId, deviceId, actorUsername = null) {
+  assertActiveDevice(db, staffId, deviceId);
+  const tx = db.transaction(() => {
+    const username = actorUsername == null ? null : String(actorUsername);
+    const pending = db.prepare(`
+      SELECT a.enquiry_id
+      FROM enquiry_alarms a
+      INNER JOIN enquiries e ON e.id = a.enquiry_id
+      WHERE a.device_id = ?
+        AND a.dismissed_at IS NULL
+        AND e.status NOT IN ('acknowledged', 'resolved')
+      ORDER BY a.enquiry_id
+    `).all(deviceId);
+
+    const dismissedEnquiryIds = [];
+    for (const row of pending) {
+      const enquiryId = Number(row.enquiry_id);
+      const result = db.prepare(`
+        UPDATE enquiry_alarms
+        SET dismissed_at = CURRENT_TIMESTAMP, dismissed_by_staff_id = ?, dismissed_by_username = ?
+        WHERE enquiry_id = ? AND device_id = ? AND dismissed_at IS NULL
+      `).run(staffId, username, enquiryId, deviceId);
+      if (Number(result.changes || 0) !== 1) continue;
+
+      dismissedEnquiryIds.push(enquiryId);
+      const timestamp = db.prepare(
+        'SELECT dismissed_at FROM enquiry_alarms WHERE enquiry_id = ? AND device_id = ?'
+      ).get(enquiryId, deviceId).dismissed_at;
+      writeAudit(staffId, 'enquiry.alarm_dismissed', 'enquiry', enquiryId, {
+        actor_username: username,
+        device_id: deviceId,
+        initiated_by_device_id: deviceId,
+        timestamp,
+        reason: 'manual_device_dismissal_all'
+      });
+    }
+
+    return {
+      dismissedCount: dismissedEnquiryIds.length,
+      dismissedEnquiryIds,
+      dismissedDeviceIds: dismissedEnquiryIds.length ? [deviceId] : [],
+      ...getDeviceAlarmState(db, deviceId)
+    };
+  });
+  return tx.immediate();
+}
+
+module.exports = { DEVICE_ID_PATTERN, DeviceRegistrationError, getDeviceAlarmState, updateEnquiryStatus, dismissDeviceAlarm, dismissAllDeviceAlarms };

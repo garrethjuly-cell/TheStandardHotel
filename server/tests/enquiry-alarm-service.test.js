@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('../sqlite-adapter');
-const { DeviceRegistrationError, updateEnquiryStatus, dismissDeviceAlarm, getDeviceAlarmState } = require('../enquiry-alarm-service');
+const { DeviceRegistrationError, updateEnquiryStatus, dismissDeviceAlarm, dismissAllDeviceAlarms, getDeviceAlarmState } = require('../enquiry-alarm-service');
 function fixture() {
   const db = new Database(':memory:');
   db.exec(`
@@ -47,6 +47,22 @@ test('manual alarm dismissal is per-device, attributed, and idempotent', () => {
   assert.equal(db.prepare("SELECT dismissed_at FROM enquiry_alarms WHERE enquiry_id=16 AND device_id='device-other-0002'").get().dismissed_at, null);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM enquiry_alarms WHERE enquiry_id=16 AND dismissed_at IS NULL").get().n, 1);
   assert.deepEqual(getDeviceAlarmState(db, 'device-android-0001').activeAlarmEnquiryIds, [17]);
+  db.close();
+});
+
+test('dismiss all clears every active alarm on this device only and is idempotent', () => {
+  const { db, audit, writeAudit } = fixture();
+  const first = dismissAllDeviceAlarms(db, writeAudit, 7, 'device-android-0001', 'alice');
+  assert.equal(first.dismissedCount, 2);
+  assert.deepEqual(first.dismissedEnquiryIds, [16, 17]);
+  assert.deepEqual(first.activeAlarmEnquiryIds, []);
+  assert.equal(first.deviceHasRemainingAlarms, false);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM enquiry_alarms WHERE device_id='device-android-0001' AND dismissed_at IS NULL").get().n, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM enquiry_alarms WHERE device_id='device-other-0002' AND dismissed_at IS NULL").get().n, 2);
+  assert.equal(audit.filter(entry => entry[1] === 'enquiry.alarm_dismissed').length, 2);
+  const second = dismissAllDeviceAlarms(db, writeAudit, 7, 'device-android-0001', 'alice');
+  assert.equal(second.dismissedCount, 0);
+  assert.deepEqual(second.activeAlarmEnquiryIds, []);
   db.close();
 });
 

@@ -13,6 +13,7 @@ function applyEnquiryAccountabilityMigration(db) {
   const tx = db.transaction(() => {
     ensureColumn(db, 'enquiries', 'sender_name', 'TEXT');
     ensureColumn(db, 'enquiries', 'sender_phone', 'TEXT');
+    ensureColumn(db, 'enquiries', 'sender_email', 'TEXT');
     ensureColumn(db, 'enquiries', 'sender_jid', 'TEXT');
     ensureColumn(db, 'enquiries', 'acknowledged_at', 'TEXT');
     ensureColumn(db, 'enquiries', 'acknowledged_by_staff_id', 'INTEGER REFERENCES staff(id) ON DELETE SET NULL');

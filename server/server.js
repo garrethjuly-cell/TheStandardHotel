@@ -18,6 +18,7 @@ const { installWhatsAppReply } = require('./whatsapp-reply');
 const { installEmailReply } = require('./email-reply');
 const { normalizeE164Phone } = require('./phone-normalization');
 const { installReplyLockRoutes } = require('./reply-locks');
+const { installWhatsAppPresence } = require('./whatsapp-presence');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -838,6 +839,7 @@ installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit);
 installWhatsAppReply(app, db, requireRole, writeAudit);
 installEmailReply(app, db, requireRole, writeAudit);
 installReplyLockRoutes(app, db, requireRole, writeAudit);
+installWhatsAppPresence(app, db, requireRole);
 installEnquiryCleanup(app, db, requireAuth, writeAudit);
 function textField(value, max, field, { required = false } = {}) {
   if (typeof value !== 'string') throw new Error(`${field} must be text.`);

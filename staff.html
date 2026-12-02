@@ -228,12 +228,13 @@ $('#workspace').addEventListener('click',async e=>{
   const message=window.prompt('Write your WhatsApp reply to this guest:');
   if(message===null)return;
   if(!message.trim())return alert('Enter a reply first.');
+  const pendingWindow=window.open('about:blank','_blank');
   try{
    const result=await api('/api/staff/enquiries/'+id+'/reply',{method:'POST',body:JSON.stringify({message:message.trim()})});
-   if(result.sent)notice($('#message'),'WhatsApp reply accepted by the hotel messaging provider.');
-   else if(result.fallback_url){window.open(result.fallback_url,'_blank','noopener');notice($('#message'),'WhatsApp opened with a prepared draft. Review it and tap Send; it has not been sent yet.');}
+   if(result.sent){if(pendingWindow&&!pendingWindow.closed)pendingWindow.close();notice($('#message'),'WhatsApp reply accepted by the hotel messaging provider.');}
+   else if(result.fallback_url){if(pendingWindow&&!pendingWindow.closed)pendingWindow.location.href=result.fallback_url;else window.location.href=result.fallback_url;notice($('#message'),'WhatsApp opened with a prepared draft. Review it and tap Send; it has not been sent yet.');}
    await loadTab('enquiries');
-  }catch(err){notice($('#message'),err.message,true);}
+  }catch(err){if(pendingWindow&&!pendingWindow.closed)pendingWindow.close();notice($('#message'),err.message,true);}
   return;
  }
  const emailReply=e.target.closest('[data-enquiry-email]');

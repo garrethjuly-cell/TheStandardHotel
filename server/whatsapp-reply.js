@@ -70,11 +70,14 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
       }
       if (!phone) return res.status(422).json({ success: false, error: 'This enquiry has no valid international WhatsApp phone number.' });
 
-      // Website popup contacts can be addressed directly; legacy Android WhatsApp Business
-      // replies retain their registered-device lock contract for compatibility.
+      // The staff website may reply without a device lock. Android sends both
+      // lock fields for website and WhatsApp Business enquiries; when supplied,
+      // validate them so a stale or foreign Android composer cannot bypass the lock.
       const lockToken = typeof req.body?.lock_token === 'string' ? req.body.lock_token : '';
       const deviceId = typeof req.body?.device_id === 'string' ? req.body.device_id : '';
-      if (!isWebsiteContact) {
+      const lockRequested = Boolean(lockToken || deviceId);
+      const lockRequired = !isWebsiteContact || lockRequested;
+      if (lockRequired) {
         if (!lockToken || !deviceId) return res.status(409).json({ success: false, error: 'Acquire the shared reply lock before sending.', code: 'REPLY_LOCK_REQUIRED' });
         if (!isRegisteredDevice(db, req.session.staff.id, deviceId)) return res.status(403).json({ success: false, error: 'This device is not registered to your active staff account.', code: 'DEVICE_NOT_REGISTERED' });
         const activeLock = getActiveReplyLock(db, id, writeAudit);
@@ -85,7 +88,7 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
 
       const delivery = await sendText({ phone, message });
       if (delivery.sent) {
-        if (!isWebsiteContact) {
+        if (lockRequired) {
           db.prepare('DELETE FROM enquiry_reply_locks WHERE enquiry_id=? AND staff_id=? AND lock_token=?').run(id, req.session.staff.id, lockToken);
           if (typeof writeAudit === 'function') writeAudit(req.session.staff.id, 'enquiry.reply_typing_finished', 'enquiry', id, { actor_username: req.session.staff.username, delivery: 'evolution_api' });
         }
@@ -97,7 +100,7 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
         return res.json({ success: true, sent: true, delivery: 'evolution_api' });
       }
 
-      if (!isWebsiteContact) {
+      if (lockRequired) {
         db.prepare('DELETE FROM enquiry_reply_locks WHERE enquiry_id=? AND staff_id=? AND lock_token=?').run(id, req.session.staff.id, lockToken);
         if (typeof writeAudit === 'function') writeAudit(req.session.staff.id, 'enquiry.reply_typing_stopped', 'enquiry', id, { actor_username: req.session.staff.username, reason: 'delivery_not_confirmed' });
       }

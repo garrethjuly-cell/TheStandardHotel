@@ -1,6 +1,6 @@
 'use strict';
 
-const { getActiveReplyLock } = require('./reply-locks');
+const { getActiveReplyLock, isRegisteredDevice } = require('./reply-locks');
 
 function normalizeWhatsAppPhone(value) {
   if (typeof value !== 'string') return null;
@@ -94,9 +94,11 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
         if (!lockToken || !deviceId) {
           return res.status(409).json({ success: false, error: 'Acquire the shared reply lock before sending.', code: 'REPLY_LOCK_REQUIRED' });
         }
+        if (!isRegisteredDevice(db, req.session.staff.id, deviceId)) {
+          return res.status(403).json({ success: false, error: 'This device is not registered to your active staff account.', code: 'DEVICE_NOT_REGISTERED' });
+        }
         const activeLock = getActiveReplyLock(db, id, writeAudit);
-        if (!activeLock || Number(activeLock.staff_id) !== Number(req.session.staff.id) ||
-            activeLock.device_id !== deviceId || activeLock.lock_token !== lockToken) {
+        if (!activeLock || Number(activeLock.staff_id) !== Number(req.session.staff.id) || activeLock.lock_token !== lockToken) {
           return res.status(409).json({ success: false, error: 'This device no longer owns the reply lock. Reopen the reply composer.', code: 'REPLY_LOCKED' });
         }
 
@@ -104,7 +106,7 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
         try {
           delivery = await sendText({ phone, message });
         } catch (sendError) {
-          db.prepare('DELETE FROM enquiry_reply_locks WHERE enquiry_id=? AND staff_id=? AND device_id=? AND lock_token=?').run(id, req.session.staff.id, deviceId, lockToken);
+          db.prepare('DELETE FROM enquiry_reply_locks WHERE enquiry_id=? AND staff_id=? AND lock_token=?').run(id, req.session.staff.id, lockToken);
           if (typeof writeAudit === 'function') writeAudit(req.session.staff.id, 'enquiry.reply_typing_stopped', 'enquiry', id, { actor_username: req.session.staff.username, reason: 'send_error' });
           throw sendError;
         }

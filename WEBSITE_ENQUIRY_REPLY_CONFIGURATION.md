@@ -26,3 +26,5 @@ No credentials are included in this repository change.
 ## Staff workspace
 
 After this change is deployed, authorised staff can open the Enquiries tab in staff.html. Website WhatsApp replies use the saved guest number; if Evolution delivery is unavailable, the page opens a WhatsApp draft and the staff member must review and tap Send. Email replies are available when the guest supplied an email address and the Resend configuration is complete.
+
+When Resend is not configured, the staff inbox now opens a pre-addressed mail draft in the device's default email application. Staff must review and tap Send; the system records this as a handoff, not as a sent email. Configuring Resend enables server-side sending and provider-accepted sent audit events.

@@ -243,11 +243,13 @@ $('#workspace').addEventListener('click',async e=>{
   const message=window.prompt('Write your email reply to this guest:');
   if(message===null)return;
   if(!message.trim())return alert('Enter a reply first.');
+  const pendingWindow=window.open('about:blank','_blank');
   try{
-   await api('/api/staff/enquiries/'+id+'/email-reply',{method:'POST',body:JSON.stringify({message:message.trim()})});
-   notice($('#message'),'Email reply accepted by the email provider.');
+   const result=await api('/api/staff/enquiries/'+id+'/email-reply',{method:'POST',body:JSON.stringify({message:message.trim()})});
+   if(result.sent){if(pendingWindow&&!pendingWindow.closed)pendingWindow.close();notice($('#message'),'Email reply accepted by the email provider.');}
+   else if(result.fallback_url){if(pendingWindow&&!pendingWindow.closed)pendingWindow.location.href=result.fallback_url;else window.location.href=result.fallback_url;notice($('#message'),'Your email app opened with a draft. Review the recipient and message, then tap Send.');}
    await loadTab('enquiries');
-  }catch(err){notice($('#message'),err.message,true);}
+  }catch(err){if(pendingWindow&&!pendingWindow.closed)pendingWindow.close();notice($('#message'),err.message,true);}
   return;
  }
  if(e.target.closest('[data-enquiry-refresh]')){await loadTab('enquiries');return;}

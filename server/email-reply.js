@@ -10,11 +10,19 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 }
 
+function buildMailtoFallbackUrl(to, message) {
+  if (!validEmail(to)) return null;
+  const subject = 'Re: Your enquiry to The Standard Hotel';
+  return 'mailto:' + encodeURIComponent(to.trim()) +
+    '?subject=' + encodeURIComponent(subject) +
+    '&body=' + encodeURIComponent(message);
+}
+
 async function sendEmailReply({ to, message, env = process.env, fetchImpl = global.fetch }) {
   if (!validEmail(to)) return { sent: false, reason: 'This enquiry does not have a valid email address.' };
   const apiKey = String(env.RESEND_API_KEY || '').trim();
   const from = String(env.RESEND_FROM_EMAIL || '').trim();
-  if (!apiKey || !validEmail(from)) return { sent: false, configured: false, reason: 'Email delivery is not configured. Set RESEND_API_KEY and RESEND_FROM_EMAIL in Railway.' };
+  if (!apiKey || !validEmail(from)) return { sent: false, configured: false, fallbackUrl: buildMailtoFallbackUrl(to, message), reason: 'Email delivery is not configured. Open a mail app to send this reply, or configure RESEND_API_KEY and RESEND_FROM_EMAIL in Railway.' };
   if (typeof fetchImpl !== 'function') return { sent: false, reason: 'Server HTTP client is unavailable.' };
   try {
     const response = await fetchImpl('https://api.resend.com/emails', {
@@ -51,7 +59,12 @@ function installEmailReply(app, db, requireRole, writeAudit, sendEmail = sendEma
       }
       const delivery = await sendEmail({ to: enquiry.sender_email, message });
       if (!delivery.sent) {
-        return res.status(delivery.configured === false ? 503 : 502).json({ success: false, error: delivery.reason || 'Email delivery was not confirmed.' });
+        if (delivery.configured === false && delivery.fallbackUrl) {
+          try { writeAudit(req.session.staff.id, 'enquiry.email_reply_handoff', 'enquiry', id, { actor_username: req.session.staff.username, channel: 'mailto_fallback', message_length: message.length }); }
+          catch (auditError) { console.error('[Email reply] Handoff audit failed:', auditError.message); }
+          return res.json({ success: true, sent: false, delivery: 'mailto_fallback', fallback_url: delivery.fallbackUrl, message: 'Email app opened with a draft. Review it and tap Send; it has not been sent yet.' });
+        }
+        return res.status(502).json({ success: false, error: delivery.reason || 'Email delivery was not confirmed.' });
       }
       try {
         writeAudit(req.session.staff.id, 'enquiry.email_reply_sent', 'enquiry', id, {
@@ -66,4 +79,4 @@ function installEmailReply(app, db, requireRole, writeAudit, sendEmail = sendEma
   });
 }
 
-module.exports = { validEmail, sendEmailReply, installEmailReply };
+module.exports = { validEmail, buildMailtoFallbackUrl, sendEmailReply, installEmailReply };

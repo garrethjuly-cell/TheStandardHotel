@@ -13,7 +13,16 @@ function persist(volumeSubdir, appDir) {
   fs.mkdirSync(target, { recursive: true });
   let stat = null;
   try { stat = fs.lstatSync(appDir); } catch (_) {}
-  if (stat && stat.isSymbolicLink()) return;
+
+  if (stat && stat.isSymbolicLink()) {
+    // Earlier deployments linked server/data to /app/data/db. Do not assume
+    // an existing symlink is correct: repair the link itself, never the volume.
+    const currentTarget = path.resolve(path.dirname(appDir), fs.readlinkSync(appDir));
+    if (currentTarget === target) return;
+    fs.unlinkSync(appDir);
+    stat = null;
+  }
+
   if (stat && stat.isDirectory()) {
     // Never copy an empty/new application database over an existing volume.
     if (fs.readdirSync(target).length === 0) fs.cpSync(appDir, target, { recursive: true });

@@ -81,8 +81,9 @@ async function sendEnquiryNotifications(tokens, enquiry) {
         .slice(0, 180),
       enquiryId: String(enquiry.id),
       status: String(enquiry.status || 'new'),
-      senderName: String(enquiry.senderName || '').slice(0, 160),
-      senderPhone: String(enquiry.senderPhone || '').slice(0, 32),
+      senderName: String(enquiry.sender_name || enquiry.senderName || '').slice(0, 160),
+      senderPhone: String(enquiry.sender_phone || enquiry.senderPhone || '').slice(0, 32),
+      senderEmail: String(enquiry.sender_email || enquiry.senderEmail || '').slice(0, 254),
       click_action: 'OPEN_ENQUIRIES'
     },
     webpush: {

@@ -72,3 +72,23 @@ test('email provider failure is not recorded as a sent reply', async () => {
   assert.equal(res.statusCode, 502);
   assert.equal(h.audits.some(a => a[1] === 'enquiry.email_reply_sent'), false);
 });
+
+test('Android website reply validates the supplied device lock when present', async () => {
+  const h = harness({ id: 12, source: 'website', sender_phone: '+263771234567' });
+  const originalPrepare = h.db.prepare.bind(h.db);
+  h.db.prepare = sql => {
+    if (sql.startsWith('SELECT 1 FROM enquiry_devices')) return { get: () => ({ ok: 1 }) };
+    if (sql.includes('FROM enquiry_reply_locks l LEFT JOIN staff')) return { get: () => ({ staff_id: 2, lock_token: 'valid-lock-token', staff_username: 'reception' }) };
+    return originalPrepare(sql);
+  };
+  let sent = false;
+  installWhatsAppReply(h.app, h.db, h.requireRole, h.writeAudit, async () => { sent = true; return { sent: true }; });
+  const res = h.response();
+  await h.routes['/api/staff/enquiries/:id/reply']({
+    params: { id: '12' },
+    body: { message: 'Android reply', device_id: 'device-00000001', lock_token: 'valid-lock-token' },
+    session: { staff: { id: 2, username: 'reception' } }
+  }, res);
+  assert.equal(sent, true);
+  assert.equal(res.body.sent, true);
+});

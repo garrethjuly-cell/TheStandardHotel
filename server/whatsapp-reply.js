@@ -111,7 +111,7 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
           throw sendError;
         }
         if (delivery.sent) {
-          db.prepare('DELETE FROM enquiry_reply_locks WHERE enquiry_id=? AND staff_id=? AND device_id=? AND lock_token=?').run(id, req.session.staff.id, deviceId, lockToken);
+          db.prepare('DELETE FROM enquiry_reply_locks WHERE enquiry_id=? AND staff_id=? AND lock_token=?').run(id, req.session.staff.id, lockToken);
           if (typeof writeAudit === 'function') {
             writeAudit(req.session.staff.id, 'enquiry.reply_typing_finished', 'enquiry', id, { actor_username: req.session.staff.username, delivery: 'evolution_api' });
           }
@@ -125,7 +125,7 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
           return res.json({ success: true, sent: true, delivery: 'evolution_api' });
         }
 
-        db.prepare('DELETE FROM enquiry_reply_locks WHERE enquiry_id=? AND staff_id=? AND device_id=? AND lock_token=?').run(id, req.session.staff.id, deviceId, lockToken);
+        db.prepare('DELETE FROM enquiry_reply_locks WHERE enquiry_id=? AND staff_id=? AND lock_token=?').run(id, req.session.staff.id, lockToken);
         if (typeof writeAudit === 'function') writeAudit(req.session.staff.id, 'enquiry.reply_typing_stopped', 'enquiry', id, { actor_username: req.session.staff.username, reason: 'delivery_not_confirmed' });
         if (!delivery.fallbackUrl) {
           return res.status(422).json({ success: false, error: delivery.reason || 'No valid WhatsApp contact is available.' });

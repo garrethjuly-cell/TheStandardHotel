@@ -27,4 +27,17 @@ function persist(volumeSubdir, appDir) {
 // /app/data so it resolves to the existing /app/data/hotel.db file.
 persist('.', path.join(__dirname, 'server', 'data'));
 persist('uploads', path.join(__dirname, 'assets', 'uploads'));
+
+// Client identity backfill is additive but must not prevent the hotel API from
+// starting. A failed migration is logged prominently and retried on next boot.
+try {
+  const { runClientIdentityMigration } = require('./server/migrate-client-identities');
+  runClientIdentityMigration();
+} catch (error) {
+  console.error(
+    '[Client identity migration] Deferred; application startup will continue and the migration will retry on next boot:',
+    error.message
+  );
+}
+
 require('./server/server.js');

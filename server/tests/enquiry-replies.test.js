@@ -39,7 +39,7 @@ test('website WhatsApp reply uses saved E.164 contact without a reply-lock token
     params: { id: '9' }, body: { message: 'Hello from the hotel.' },
     session: { staff: { id: 2, username: 'reception' } }
   }, res);
-  assert.equal(delivery.phone, '+263 77 123 4567');
+  assert.equal(delivery.phone, '+263771234567');
   assert.equal(res.body.sent, true);
   assert.equal(h.audits.some(a => a[1] === 'enquiry.whatsapp_reply_sent'), true);
 });

@@ -1,5 +1,7 @@
 'use strict';
 
+const { isEnquiryReplyClosed } = require('./reply-eligibility');
+
 function validEmail(value) {
   if (typeof value !== 'string') return false;
   const email = value.trim();
@@ -52,10 +54,13 @@ function installEmailReply(app, db, requireRole, writeAudit, sendEmail = sendEma
     if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ success: false, error: 'Invalid enquiry ID.' });
     if (!message || message.length > 4000) return res.status(400).json({ success: false, error: 'Reply must contain 1 to 4000 characters.' });
     try {
-      const enquiry = db.prepare('SELECT id, source, sender_email FROM enquiries WHERE id = ?').get(id);
+      const enquiry = db.prepare('SELECT id, source, sender_email, status FROM enquiries WHERE id = ?').get(id);
       if (!enquiry) return res.status(404).json({ success: false, error: 'Enquiry not found.' });
       if (enquiry.source !== 'website' || !validEmail(enquiry.sender_email)) {
         return res.status(422).json({ success: false, error: 'This enquiry has no valid guest email address.' });
+      }
+      if (enquiry.status === 'resolved' || isEnquiryReplyClosed(db, id)) {
+        return res.status(409).json({ success: false, error: 'This enquiry has already been replied to or resolved. Further replies are closed.', code: 'ENQUIRY_REPLY_CLOSED' });
       }
       const delivery = await sendEmail({ to: enquiry.sender_email, message });
       if (!delivery.sent) {

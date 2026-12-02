@@ -74,7 +74,8 @@ function installReplyLockRoutes(app, db, requireRole, writeAudit = null) {
         if (!isRegisteredDevice(db, req.session.staff.id, deviceId)) return res.status(403).json({ success: false, error: 'This device is not registered to your staff account.' });
         const lock = getActiveReplyLock(db, id, writeAudit);
         if (!lock) return res.json({ success: true, locked: false });
-        const ownedByYou = Number(lock.staff_id) === Number(req.session.staff.id) && lock.device_id === deviceId;
+        // A reply session belongs to the staff account, not one installation. Any currently registered device for the same staff account can resume it.
+        const ownedByYou = Number(lock.staff_id) === Number(req.session.staff.id);
         return res.json({
           success: true,
           locked: true,
@@ -113,9 +114,9 @@ function installReplyLockRoutes(app, db, requireRole, writeAudit = null) {
           const current = getActiveReplyLock(db, id, writeAudit);
           if (action === 'release') {
             if (!token) return { released: false, reason: 'LOCK_TOKEN_REQUIRED' };
-            const owned = db.prepare('SELECT started_at FROM enquiry_reply_locks WHERE enquiry_id=? AND staff_id=? AND device_id=? AND lock_token=? AND expires_at>CURRENT_TIMESTAMP').get(id, req.session.staff.id, deviceId, token);
-            const deleted = db.prepare('DELETE FROM enquiry_reply_locks WHERE enquiry_id=? AND staff_id=? AND device_id=? AND lock_token=?')
-              .run(id, req.session.staff.id, deviceId, token);
+            const owned = db.prepare('SELECT started_at FROM enquiry_reply_locks WHERE enquiry_id=? AND staff_id=? AND lock_token=? AND expires_at>CURRENT_TIMESTAMP').get(id, req.session.staff.id, token);
+            const deleted = db.prepare('DELETE FROM enquiry_reply_locks WHERE enquiry_id=? AND staff_id=? AND lock_token=?')
+              .run(id, req.session.staff.id, token);
             if (deleted.changes === 1 && owned && typeof writeAudit === 'function') writeAudit(req.session.staff.id, 'enquiry.reply_typing_stopped', 'enquiry', id, { actor_username: req.session.staff.username, started_at: owned.started_at || null, reason: 'composer_closed' });
             return { released: deleted.changes === 1 };
           }
@@ -125,14 +126,14 @@ function installReplyLockRoutes(app, db, requireRole, writeAudit = null) {
             const renewed = db.prepare(`
               UPDATE enquiry_reply_locks
               SET expires_at=datetime('now', '+${LOCK_LEASE_SECONDS} seconds'), updated_at=CURRENT_TIMESTAMP
-              WHERE enquiry_id=? AND staff_id=? AND device_id=? AND lock_token=? AND expires_at > CURRENT_TIMESTAMP
-            `).run(id, req.session.staff.id, deviceId, token);
+              WHERE enquiry_id=? AND staff_id=? AND lock_token=? AND expires_at > CURRENT_TIMESTAMP
+            `).run(id, req.session.staff.id, token);
             if (renewed.changes !== 1) return { conflict: true, reason: 'LOCK_NOT_OWNED' };
             return { acquired: true, lock_token: token, expires_in_seconds: LOCK_LEASE_SECONDS };
           }
 
           if (current) {
-            if (Number(current.staff_id) === Number(req.session.staff.id) && current.device_id === deviceId) {
+            if (Number(current.staff_id) === Number(req.session.staff.id)) {
               return { acquired: true, lock_token: current.lock_token, expires_in_seconds: LOCK_LEASE_SECONDS };
             }
             return { conflict: true, locked_by_username: current.staff_username || 'Another staff member', expires_at: current.expires_at };

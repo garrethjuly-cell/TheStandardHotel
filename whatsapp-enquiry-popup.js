@@ -60,10 +60,26 @@
 
   var description = document.createElement('p');
   description.className = 'wa-description';
-  description.textContent = 'Enter your phone number and enquiry. We will save your enquiry and open WhatsApp so you can send it to our team.';
+  description.textContent = 'Enter your name, phone number and enquiry. You may also add an email address. We will save your details and open WhatsApp.';
 
   var form = document.createElement('form');
   form.className = 'wa-form';
+
+  var nameField = document.createElement('div');
+  nameField.className = 'wa-field';
+  var nameLabel = document.createElement('label');
+  nameLabel.htmlFor = 'standard-wa-name';
+  nameLabel.textContent = 'Your name';
+  var nameInput = document.createElement('input');
+  nameInput.id = 'standard-wa-name';
+  nameInput.name = 'name';
+  nameInput.type = 'text';
+  nameInput.autocomplete = 'name';
+  nameInput.maxLength = 100;
+  nameInput.placeholder = 'Your full name';
+  nameInput.required = true;
+  nameField.appendChild(nameLabel);
+  nameField.appendChild(nameInput);
 
   var phoneField = document.createElement('div');
   phoneField.className = 'wa-field';
@@ -84,6 +100,21 @@
 
   phoneField.appendChild(phoneLabel);
   phoneField.appendChild(phoneInput);
+
+  var emailField = document.createElement('div');
+  emailField.className = 'wa-field';
+  var emailLabel = document.createElement('label');
+  emailLabel.htmlFor = 'standard-wa-email';
+  emailLabel.textContent = 'Email address (optional)';
+  var emailInput = document.createElement('input');
+  emailInput.id = 'standard-wa-email';
+  emailInput.name = 'email';
+  emailInput.type = 'email';
+  emailInput.autocomplete = 'email';
+  emailInput.maxLength = 254;
+  emailInput.placeholder = 'you@example.com';
+  emailField.appendChild(emailLabel);
+  emailField.appendChild(emailInput);
 
   var messageField = document.createElement('div');
   messageField.className = 'wa-field';
@@ -112,7 +143,9 @@
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
 
+  form.appendChild(nameField);
   form.appendChild(phoneField);
+  form.appendChild(emailField);
   form.appendChild(messageField);
   form.appendChild(submitButton);
   form.appendChild(status);
@@ -134,7 +167,7 @@
     document.body.classList.add('standard-wa-modal-open');
     status.textContent = '';
     status.className = 'wa-status';
-    window.setTimeout(function () { phoneInput.focus(); }, 30);
+    window.setTimeout(function () { nameInput.focus(); }, 30);
   }
 
   function closeModal() {
@@ -182,8 +215,17 @@
     event.preventDefault();
     if (!form.reportValidity()) return;
 
+    var name = nameInput.value.trim();
     var phone = phoneInput.value.trim();
+    var email = emailInput.value.trim();
     var message = messageInput.value.trim();
+
+    if (!name || name.length > 100) {
+      status.textContent = 'Please enter your name.';
+      status.className = 'wa-status error';
+      nameInput.focus();
+      return;
+    }
 
     if (phone.replace(/[^\d]/g, '').length < 8) {
       status.textContent = 'Please enter a valid phone number.';
@@ -200,10 +242,12 @@
     }
 
     var enquiryText = [
-      'Website WhatsApp enquiry — The Standard Hotel',
+      'Website enquiry — The Standard Hotel',
+      'Guest name: ' + name,
       'Guest phone number: ' + phone,
+      email ? 'Guest email: ' + email : '',
       'Enquiry: ' + message
-    ].join('\n');
+    ].filter(Boolean).join('\n');
 
     submitButton.disabled = true;
     submitButton.textContent = 'Saving enquiry…';
@@ -222,8 +266,10 @@
         credentials: 'same-origin',
         cache: 'no-store',
         body: JSON.stringify({
-          message: enquiryText,
+          message: message,
+          sender_name: name,
           sender_phone: phone,
+          sender_email: email,
           source: 'website_whatsapp_popup'
         })
       });

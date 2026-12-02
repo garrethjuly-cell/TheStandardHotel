@@ -1602,7 +1602,7 @@ app.post('/api/public/enquiries', enquiryPublicRateLimit, async (req, res) => {
   const senderPhone = normalizeE164Phone(rawPhone);
   const rawEmail = typeof req.body?.sender_email === 'string' ? req.body.sender_email.trim() : '';
   const senderEmail = rawEmail ? rawEmail : null;
-  const validEmail = value => typeof value === 'string' && value.length <= 254 && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value);
+  const validEmail = value => typeof value === 'string' && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 
   if (!senderName || senderName.length > 100) {
     return res.status(400).json({ success: false, error: 'Please enter your name (maximum 100 characters).' });

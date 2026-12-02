@@ -12,6 +12,7 @@ function harness(enquiry) {
     prepare(sql) {
       if (sql.startsWith('SELECT id, source, sender_phone')) return { get: () => enquiry };
       if (sql.startsWith('SELECT id, source, sender_email')) return { get: () => enquiry };
+      if (sql.includes('has_confirmed_reply')) return { get: () => ({ status: enquiry.status || 'new', has_confirmed_reply: enquiry.has_confirmed_reply ? 1 : 0 }) };
       return { run: () => ({ changes: 0 }) };
     }
   };
@@ -73,22 +74,44 @@ test('email provider failure is not recorded as a sent reply', async () => {
   assert.equal(h.audits.some(a => a[1] === 'enquiry.email_reply_sent'), false);
 });
 
-test('Android website reply validates the supplied device lock when present', async () => {
+test('Android website reply does not require a reply lock', async () => {
   const h = harness({ id: 12, source: 'website', sender_phone: '+263771234567' });
-  const originalPrepare = h.db.prepare.bind(h.db);
-  h.db.prepare = sql => {
-    if (sql.startsWith('SELECT 1 FROM enquiry_devices')) return { get: () => ({ ok: 1 }) };
-    if (sql.includes('FROM enquiry_reply_locks l')) return { get: () => sql.includes('expires_at<=CURRENT_TIMESTAMP') ? null : ({ staff_id: 2, lock_token: 'valid-lock-token', staff_username: 'reception' }) };
-    return originalPrepare(sql);
-  };
   let sent = false;
   installWhatsAppReply(h.app, h.db, h.requireRole, h.writeAudit, async () => { sent = true; return { sent: true }; });
   const res = h.response();
   await h.routes['/api/staff/enquiries/:id/reply']({
     params: { id: '12' },
-    body: { message: 'Android reply', device_id: 'device-00000001', lock_token: 'valid-lock-token' },
+    body: { message: 'Android reply' },
     session: { staff: { id: 2, username: 'reception' } }
   }, res);
   assert.equal(sent, true);
   assert.equal(res.body.sent, true);
+});
+
+test('WhatsApp reply is blocked after any staff member has already replied', async () => {
+  const h = harness({ id: 13, source: 'website', sender_phone: '+263771234567', has_confirmed_reply: true });
+  let sent = false;
+  installWhatsAppReply(h.app, h.db, h.requireRole, h.writeAudit, async () => { sent = true; return { sent: true }; });
+  const res = h.response();
+  await h.routes['/api/staff/enquiries/:id/reply']({
+    params: { id: '13' }, body: { message: 'Second reply' },
+    session: { staff: { id: 3, username: 'administrator' } }
+  }, res);
+  assert.equal(sent, false);
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.code, 'ENQUIRY_REPLY_CLOSED');
+});
+
+test('email reply is blocked when the enquiry is resolved', async () => {
+  const h = harness({ id: 14, source: 'website', sender_email: 'guest@example.com', status: 'resolved' });
+  let sent = false;
+  installEmailReply(h.app, h.db, h.requireRole, h.writeAudit, async () => { sent = true; return { sent: true }; });
+  const res = h.response();
+  await h.routes['/api/staff/enquiries/:id/email-reply']({
+    params: { id: '14' }, body: { message: 'Second reply' },
+    session: { staff: { id: 4, username: 'reception2' } }
+  }, res);
+  assert.equal(sent, false);
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.code, 'ENQUIRY_REPLY_CLOSED');
 });

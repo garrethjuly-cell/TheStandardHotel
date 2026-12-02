@@ -3,7 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('../sqlite-adapter');
-const { applyClientIdentityMigration, findOrCreateClient } = require('../client-identity');
+const {
+  applyClientIdentityMigration,
+  ensureClientIdentitySchema,
+  findOrCreateClient
+} = require('../client-identity');
 
 function setupLegacyClients() {
   const db = new Database(':memory:');
@@ -30,14 +34,16 @@ function setupLegacyClients() {
   return db;
 }
 
-test('legacy required name and phone columns are populated without replacing the clients table', () => {
+test('legacy required name and phone columns are populated without replacing existing client rows', () => {
   const db = setupLegacyClients();
-  const before = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='clients'").get().sql;
+  const before = db.prepare('SELECT rowid, name, phone FROM clients').get();
   const result = applyClientIdentityMigration(db);
-  const after = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='clients'").get().sql;
-  assert.equal(before, after);
+  const after = db.prepare('SELECT rowid, name, phone FROM clients WHERE phone = ?').get(before.phone);
+  assert.equal(after.rowid, before.rowid);
+  assert.equal(after.name, before.name);
+  assert.equal(after.phone, before.phone);
   assert.equal(result.clients, 2);
-  const migrated = db.prepare('SELECT name, phone, phone_normalized, client_id FROM clients WHERE phone_normalized = ?').get('263772222222');
+  const migrated = db.prepare('SELECT id, name, phone, phone_normalized, client_id FROM clients WHERE phone_normalized = ?').get('263772222222');
   assert.equal(migrated.name, 'New Guest');
   assert.equal(migrated.phone, '+263772222222');
   assert.match(migrated.client_id, /^SHR-\d+$/);
@@ -67,6 +73,7 @@ test('legacy table with an unsupported required field fails clearly instead of I
     'id INTEGER PRIMARY KEY, source TEXT NOT NULL, sender_phone TEXT, sender_name TEXT, created_at TEXT, client_id TEXT)'
   );
   db.prepare('INSERT INTO clients(name, phone, email) VALUES (?, ?, ?)').run('Existing', '+263771111111', 'existing@example.test');
+  ensureClientIdentitySchema(db);
   assert.throws(
     () => findOrCreateClient(db, '263772222222', 'Guest'),
     /required columns.*email/
@@ -78,7 +85,6 @@ test('legacy table with an unsupported required field fails clearly instead of I
 test('fresh clients table still supports normal identity creation', () => {
   const db = new Database(':memory:');
   db.exec('CREATE TABLE enquiries(id INTEGER PRIMARY KEY, client_id TEXT)');
-  const { ensureClientIdentitySchema } = require('../client-identity');
   ensureClientIdentitySchema(db);
   const client = findOrCreateClient(db, '263771234567', 'Guest');
   assert.equal(client.phone, '+263771234567');

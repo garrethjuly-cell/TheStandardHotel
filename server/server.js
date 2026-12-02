@@ -1849,7 +1849,7 @@ app.get(
           'enquiry.created','enquiry.acknowledged','enquiry.status_updated',
           'enquiry.alarm_dismissed','enquiry.reply_typing_started',
           'enquiry.reply_typing_stopped','enquiry.reply_typing_finished',
-          'enquiry.whatsapp_reply_sent','enquiry.whatsapp_reply_handoff','enquiry.email_reply_sent'
+          'enquiry.whatsapp_reply_sent','enquiry.whatsapp_reply_handoff','enquiry.email_reply_sent','enquiry.email_reply_handoff'
         )
       ORDER BY a.id ASC
     `).all(String(id)).map(row => {

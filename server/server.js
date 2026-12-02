@@ -17,7 +17,6 @@ const { installWhatsAppWebhook } = require('./whatsapp-webhook');
 const { installWhatsAppReply } = require('./whatsapp-reply');
 const { installEmailReply } = require('./email-reply');
 const { normalizeE164Phone } = require('./phone-normalization');
-const { installReplyLockRoutes } = require('./reply-locks');
 const { installWhatsAppPresence } = require('./whatsapp-presence');
 
 const app = express();
@@ -838,7 +837,6 @@ installResetManager(app, db, requireAuth, writeAudit);
 installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit);
 installWhatsAppReply(app, db, requireRole, writeAudit);
 installEmailReply(app, db, requireRole, writeAudit);
-installReplyLockRoutes(app, db, requireRole, writeAudit);
 installWhatsAppPresence(app, db, requireRole);
 installEnquiryCleanup(app, db, requireAuth, writeAudit);
 function textField(value, max, field, { required = false } = {}) {

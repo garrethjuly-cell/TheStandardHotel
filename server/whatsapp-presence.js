@@ -3,7 +3,7 @@
 const { normalizeE164Phone, toWhatsAppDigits } = require('./phone-normalization');
 
 function getEvolutionPresenceConfig(env = process.env) {
-  const baseUrl = String(env.EVOLUTION_API_URL || '').trim().replace(/\\/+$/, '');
+  const baseUrl = String(env.EVOLUTION_API_URL || '').trim().replace(/\/+$/, '');
   const apiKey = String(env.EVOLUTION_API_KEY || '').trim();
   const instance = String(env.EVOLUTION_INSTANCE || '').trim();
   if (!baseUrl || !apiKey || !instance) return null;

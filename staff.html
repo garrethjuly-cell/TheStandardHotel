@@ -25,7 +25,7 @@ if(tab==='enquiries'){
  const d=await api('/api/staff/enquiries');
  const rows=(d.enquiries||[]).map(q=>{
   const contact='<strong>'+esc(q.sender_name||'Guest name not provided')+'</strong><br>'+esc(q.sender_phone||'No phone saved')+'<br>'+(q.sender_email?esc(q.sender_email):'<span class="muted">No email saved</span>');
-  const actions=(q.sender_phone?'<button data-enquiry-wa="'+q.id+'">Reply on WhatsApp</button>':'')+(q.sender_email?' <button class="secondary" data-enquiry-email="'+q.id+'">Reply by email</button>':'');
+  const actions=(q.sender_phone&&q.source==='website'?'<button data-enquiry-wa="'+q.id+'">Reply on WhatsApp</button>':'')+(q.sender_email?' <button class="secondary" data-enquiry-email="'+q.id+'">Reply by email</button>':'');
   return '<tr><td>#'+q.id+'<br><span class="muted">'+esc(q.created_at)+'</span></td><td>'+contact+'</td><td>'+esc(q.source)+'<br><span class="pill">'+esc(q.status)+'</span></td><td style="white-space:pre-wrap;min-width:260px">'+esc(q.message)+'</td><td>'+actions+'</td></tr>';
  }).join('');
  w.innerHTML='<div class="panel"><h2>Website and WhatsApp enquiries</h2><p>Guest contact details are saved separately from the enquiry message. WhatsApp replies use the stored international number; email replies use the saved email address.</p><div class="actions"><button class="secondary" data-enquiry-refresh>Refresh enquiries</button></div>'+table(['Received','Guest contact','Channel / status','Enquiry','Reply'],rows)+'</div>';

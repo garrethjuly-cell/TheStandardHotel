@@ -22,3 +22,7 @@ The staff email reply endpoint uses Resend. Configure these Railway variables pr
 If either is missing, the endpoint returns HTTP 503 and does not mark the reply as sent. Provider rejection or network failure also does not create a sent audit event.
 
 No credentials are included in this repository change.
+
+## Staff workspace
+
+After this change is deployed, authorised staff can open the Enquiries tab in staff.html. Website WhatsApp replies use the saved guest number; if Evolution delivery is unavailable, the page opens a WhatsApp draft and the staff member must review and tap Send. Email replies are available when the guest supplied an email address and the Resend configuration is complete.

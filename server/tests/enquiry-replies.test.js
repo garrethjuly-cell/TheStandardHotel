@@ -12,7 +12,7 @@ function harness(enquiry) {
     prepare(sql) {
       if (sql.startsWith('SELECT id, source, sender_phone')) return { get: () => enquiry };
       if (sql.startsWith('SELECT id, source, sender_email')) return { get: () => enquiry };
-      if (sql.includes('has_confirmed_reply')) return { get: () => ({ status: enquiry.status || 'new', has_confirmed_reply: enquiry.has_confirmed_reply ? 1 : 0 }) };
+      if (sql.includes('has_confirmed_reply')) return { get: () => ({ status: enquiry.status || 'new', has_confirmed_reply: (enquiry.has_confirmed_reply || audits.some(a => ['enquiry.whatsapp_reply_sent', 'enquiry.email_reply_sent'].includes(a[1]))) ? 1 : 0 }) };
       return { run: () => ({ changes: 0 }) };
     }
   };
@@ -114,4 +114,74 @@ test('email reply is blocked when the enquiry is resolved', async () => {
   assert.equal(sent, false);
   assert.equal(res.statusCode, 409);
   assert.equal(res.body.code, 'ENQUIRY_REPLY_CLOSED');
+});
+
+
+test('email reply is blocked after a confirmed WhatsApp reply', async () => {
+  const h = harness({ id: 15, source: 'website', sender_phone: '+263771234567', sender_email: 'guest@example.com' });
+  h.audits.push([2, 'enquiry.whatsapp_reply_sent']);
+  let sent = false;
+  installEmailReply(h.app, h.db, h.requireRole, h.writeAudit, async () => { sent = true; return { sent: true }; });
+  const res = h.response();
+  await h.routes['/api/staff/enquiries/:id/email-reply']({
+    params: { id: '15' }, body: { message: 'Second channel reply' },
+    session: { staff: { id: 4, username: 'reception2' } }
+  }, res);
+  assert.equal(sent, false);
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.code, 'ENQUIRY_REPLY_CLOSED');
+});
+
+test('WhatsApp reply is blocked after a confirmed email reply', async () => {
+  const h = harness({ id: 16, source: 'website', sender_phone: '+263771234567', sender_email: 'guest@example.com' });
+  h.audits.push([2, 'enquiry.email_reply_sent']);
+  let sent = false;
+  installWhatsAppReply(h.app, h.db, h.requireRole, h.writeAudit, async () => { sent = true; return { sent: true }; });
+  const res = h.response();
+  await h.routes['/api/staff/enquiries/:id/reply']({
+    params: { id: '16' }, body: { message: 'Second channel reply' },
+    session: { staff: { id: 3, username: 'administrator' } }
+  }, res);
+  assert.equal(sent, false);
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.code, 'ENQUIRY_REPLY_CLOSED');
+});
+
+test('WhatsApp reply is blocked when enquiry is resolved', async () => {
+  const h = harness({ id: 17, source: 'whatsapp_business', sender_phone: '+263771234567', status: 'resolved' });
+  let sent = false;
+  installWhatsAppReply(h.app, h.db, h.requireRole, h.writeAudit, async () => { sent = true; return { sent: true }; });
+  const res = h.response();
+  await h.routes['/api/staff/enquiries/:id/reply']({
+    params: { id: '17' }, body: { message: 'Reply after resolution' },
+    session: { staff: { id: 2, username: 'reception' } }
+  }, res);
+  assert.equal(sent, false);
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.code, 'ENQUIRY_REPLY_CLOSED');
+});
+
+test('WhatsApp fallback draft does not close the enquiry before it is sent', async () => {
+  const h = harness({ id: 18, source: 'website', sender_phone: '+263771234567' });
+  let attempts = 0;
+  installWhatsAppReply(h.app, h.db, h.requireRole, h.writeAudit, async () => {
+    attempts += 1;
+    return attempts === 1
+      ? { sent: false, fallbackUrl: 'https://wa.me/263771234567?text=Draft' }
+      : { sent: true };
+  });
+  const first = h.response();
+  await h.routes['/api/staff/enquiries/:id/reply']({
+    params: { id: '18' }, body: { message: 'Draft only' },
+    session: { staff: { id: 2, username: 'reception' } }
+  }, first);
+  assert.equal(first.body.sent, false);
+  assert.equal(first.body.delivery, 'whatsapp_app_fallback');
+  const second = h.response();
+  await h.routes['/api/staff/enquiries/:id/reply']({
+    params: { id: '18' }, body: { message: 'Actually sent' },
+    session: { staff: { id: 2, username: 'reception' } }
+  }, second);
+  assert.equal(second.body.sent, true);
+  assert.equal(attempts, 2);
 });

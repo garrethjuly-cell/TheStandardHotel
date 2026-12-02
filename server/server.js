@@ -15,6 +15,8 @@ const { installEnquiryCleanup } = require('./enquiry-cleanup');
 const { DEVICE_ID_PATTERN, DeviceRegistrationError, getDeviceAlarmState, updateEnquiryStatus, dismissDeviceAlarm, dismissAllDeviceAlarms } = require('./enquiry-alarm-service');
 const { installWhatsAppWebhook } = require('./whatsapp-webhook');
 const { installWhatsAppReply } = require('./whatsapp-reply');
+const { installEmailReply } = require('./email-reply');
+const { normalizeE164Phone } = require('./phone-normalization');
 const { installReplyLockRoutes } = require('./reply-locks');
 
 const app = express();
@@ -834,6 +836,7 @@ installResetManager(app, db, requireAuth, writeAudit);
 // Evolution API inbound WhatsApp webhook; writes into the existing enquiries and alarm system.
 installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit);
 installWhatsAppReply(app, db, requireRole, writeAudit);
+installEmailReply(app, db, requireRole, writeAudit);
 installReplyLockRoutes(app, db, requireRole, writeAudit);
 installEnquiryCleanup(app, db, requireAuth, writeAudit);
 function textField(value, max, field, { required = false } = {}) {
@@ -1594,9 +1597,22 @@ app.post('/api/public/enquiries', enquiryPublicRateLimit, async (req, res) => {
   }
 
   const cleanMessage = message.trim();
+  const senderName = typeof req.body?.sender_name === 'string' ? req.body.sender_name.trim() : '';
   const rawPhone = typeof req.body?.sender_phone === 'string' ? req.body.sender_phone.trim() : '';
-  const phoneDigits = rawPhone.replace(/\D/g, '');
-  const senderPhone = phoneDigits.length >= 8 && phoneDigits.length <= 15 ? phoneDigits : null;
+  const senderPhone = normalizeE164Phone(rawPhone);
+  const rawEmail = typeof req.body?.sender_email === 'string' ? req.body.sender_email.trim() : '';
+  const senderEmail = rawEmail ? rawEmail : null;
+  const validEmail = value => typeof value === 'string' && value.length <= 254 && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value);
+
+  if (!senderName || senderName.length > 100) {
+    return res.status(400).json({ success: false, error: 'Please enter your name (maximum 100 characters).' });
+  }
+  if (!senderPhone) {
+    return res.status(400).json({ success: false, error: 'Please enter a valid phone number, including the country code if it is not a Zimbabwean number.' });
+  }
+  if (senderEmail && !validEmail(senderEmail)) {
+    return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
+  }
 
   if (!cleanMessage || cleanMessage.length > 2000) {
     return res.status(400).json({
@@ -1612,9 +1628,9 @@ app.post('/api/public/enquiries', enquiryPublicRateLimit, async (req, res) => {
   try {
     const createEnquiry = db.transaction(() => {
       const result = db.prepare(`
-        INSERT INTO enquiries (message, sender_phone, status, source)
-        VALUES (?, ?, 'new', 'website')
-      `).run(cleanMessage, senderPhone);
+        INSERT INTO enquiries (message, sender_name, sender_phone, sender_email, status, source)
+        VALUES (?, ?, ?, ?, 'new', 'website')
+      `).run(cleanMessage, senderName, senderPhone, senderEmail);
 
       const enquiryId = Number(result.lastInsertRowid);
 
@@ -1660,6 +1676,9 @@ app.post('/api/public/enquiries', enquiryPublicRateLimit, async (req, res) => {
       const delivery = await sendEnquiryNotifications(tokens, {
         id: created.id,
         message: cleanMessage,
+        sender_name: senderName,
+        sender_phone: senderPhone,
+        sender_email: senderEmail,
         status: 'new'
       });
 
@@ -1711,6 +1730,9 @@ app.post('/api/public/enquiries', enquiryPublicRateLimit, async (req, res) => {
       enquiry: {
         id: created.id,
         message: cleanMessage,
+        sender_name: senderName,
+        sender_phone: senderPhone,
+        sender_email: senderEmail,
         status: 'new'
       },
       notificationTargets: created.deviceCount
@@ -1739,6 +1761,7 @@ app.get(
           e.message,
           e.sender_name,
           e.sender_phone,
+          e.sender_email,
           e.sender_jid,
           e.status,
           e.source,
@@ -1788,7 +1811,7 @@ app.get(
     }
 
     const enquiry = db.prepare(`
-      SELECT e.id, e.message, e.sender_name, e.sender_phone, e.sender_jid, e.status, e.source, e.created_at, e.updated_at,
+      SELECT e.id, e.message, e.sender_name, e.sender_phone, e.sender_email, e.sender_jid, e.status, e.source, e.created_at, e.updated_at,
         e.acknowledged_at, e.acknowledged_by_staff_id,
         COALESCE(e.acknowledged_by_username, ack_staff.username) AS acknowledged_by_username
       FROM enquiries e
@@ -1826,7 +1849,7 @@ app.get(
           'enquiry.created','enquiry.acknowledged','enquiry.status_updated',
           'enquiry.alarm_dismissed','enquiry.reply_typing_started',
           'enquiry.reply_typing_stopped','enquiry.reply_typing_finished',
-          'enquiry.whatsapp_reply_sent','enquiry.whatsapp_reply_handoff'
+          'enquiry.whatsapp_reply_sent','enquiry.whatsapp_reply_handoff','enquiry.email_reply_sent'
         )
       ORDER BY a.id ASC
     `).all(String(id)).map(row => {

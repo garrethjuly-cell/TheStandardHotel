@@ -78,7 +78,7 @@ test('Android website reply validates the supplied device lock when present', as
   const originalPrepare = h.db.prepare.bind(h.db);
   h.db.prepare = sql => {
     if (sql.startsWith('SELECT 1 FROM enquiry_devices')) return { get: () => ({ ok: 1 }) };
-    if (sql.includes('FROM enquiry_reply_locks l LEFT JOIN staff')) return { get: () => ({ staff_id: 2, lock_token: 'valid-lock-token', staff_username: 'reception' }) };
+    if (sql.includes('FROM enquiry_reply_locks l')) return { get: () => sql.includes('expires_at<=CURRENT_TIMESTAMP') ? null : ({ staff_id: 2, lock_token: 'valid-lock-token', staff_username: 'reception' }) };
     return originalPrepare(sql);
   };
   let sent = false;

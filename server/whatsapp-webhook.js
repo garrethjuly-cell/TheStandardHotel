@@ -1,21 +1,35 @@
 'use strict';
 
 const crypto = require('crypto');
+const express = require('express');
 const { applyEnquiryAccountabilityMigration } = require('./enquiry-accountability-migration');
 
 function safeBearerMatch(header, expected) {
   if (typeof header !== 'string' || typeof expected !== 'string' || !expected) return false;
-  const supplied = Buffer.from(header.replace(/^Bearer\s+/i, '').trim());
+  const supplied = Buffer.from(header.replace(/^Bearer\\s+/i, '').trim());
   const wanted = Buffer.from(expected);
   return supplied.length === wanted.length && crypto.timingSafeEqual(supplied, wanted);
 }
 
+function unwrapMessage(message) {
+  let current = message || {};
+  for (let depth = 0; depth < 4; depth++) {
+    const nested = current.ephemeralMessage?.message
+      || current.viewOnceMessage?.message
+      || current.viewOnceMessageV2?.message
+      || current.documentWithCaptionMessage?.message;
+    if (!nested) break;
+    current = nested;
+  }
+  return current;
+}
+
 function extractMessage(data) {
   const key = data && data.key;
-  if (!key || key.fromMe === true) return null;
+  if (!key || key.fromMe === true || String(key.fromMe).toLowerCase() === 'true') return null;
   const remoteJid = String(key.remoteJid || '');
   if (!remoteJid || remoteJid.endsWith('@g.us') || remoteJid === 'status@broadcast') return null;
-  const message = data.message || {};
+  const message = unwrapMessage(data.message);
   const text = message.conversation
     || message.extendedTextMessage?.text
     || message.imageMessage?.caption
@@ -29,21 +43,35 @@ function extractMessage(data) {
   const phoneCandidates = [key.senderPn, data.senderPn, key.remoteJidAlt, data.remoteJidAlt, remoteJid];
   let senderPhone = null;
   for (const candidate of phoneCandidates) {
-    if (typeof candidate !== 'string' || !candidate.trim() || /@(lid|g\.us|broadcast)$/i.test(candidate.trim())) continue;
+    if (typeof candidate !== 'string' || !candidate.trim() || /@(lid|g\\.us|broadcast)$/i.test(candidate.trim())) continue;
     const userPart = candidate.trim().split('@')[0].split(':')[0];
-    const digits = userPart.replace(/\D/g, '');
+    const digits = userPart.replace(/\\D/g, '');
     if (digits.length >= 8 && digits.length <= 15) { senderPhone = digits; break; }
   }
   return {
     eventId: String(key.id || ''),
     remoteJid,
-    sender: remoteJid.replace(/@s\.whatsapp\.net$/, ''),
+    sender: remoteJid.replace(/@s\\.whatsapp\\.net$/, ''),
     senderPhone,
     senderName: String(data.pushName || data.pushname || data.notifyName || data.senderName || '').trim().slice(0, 160) || null,
     senderJid: remoteJid.slice(0, 200),
     message: body.slice(0, 2000),
     timestamp: data.messageTimestamp || data.messageTimestamp?.low || null
   };
+}
+
+function getWebhookRecords(data) {
+  if (Array.isArray(data)) return data;
+  if (!data || typeof data !== 'object') return [];
+  if (Array.isArray(data.messages)) return data.messages;
+  if (data.key && data.message) return [data];
+  if (data.data && typeof data.data === 'object') {
+    if (Array.isArray(data.data)) return data.data;
+    if (Array.isArray(data.data.messages)) return data.data.messages;
+    if (data.data.key && data.data.message) return [data.data];
+  }
+  if (data.message?.key && data.message?.message) return [data.message];
+  return [];
 }
 
 function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
@@ -87,31 +115,61 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
   `);
   applyEnquiryAccountabilityMigration(db);
 
-  app.post('/webhook/whatsapp', async (req, res) => {
+  // Evolution may include message metadata/media payloads larger than ordinary API JSON.
+  // Keep this parser isolated to the webhook and cap it at 1 MiB.
+  const webhookJson = express.json({ limit: '1mb', strict: true });
+  function webhookParserError(error, req, res, next) {
+    if (!error) return next();
+    if (error.type === 'entity.too.large' || error.status === 413) {
+      console.warn('[WhatsApp webhook] Payload rejected: size limit exceeded; content-length=', req.get('content-length') || 'unknown');
+      return res.status(413).json({ success: false, error: 'WhatsApp webhook payload exceeds the 1 MiB limit.' });
+    }
+    console.warn('[WhatsApp webhook] Payload rejected: invalid JSON; parser type=', error.type || 'unknown');
+    return res.status(400).json({ success: false, error: 'Invalid WhatsApp webhook JSON.' });
+  }
+
+  app.post('/webhook/whatsapp', webhookJson, webhookParserError, async (req, res) => {
     res.set('Cache-Control', 'no-store');
     const secret = process.env.EVOLUTION_WEBHOOK_TOKEN;
     if (!safeBearerMatch(req.get('authorization'), secret)) {
       return res.status(401).json({ success: false, error: 'Unauthorized webhook.' });
     }
 
-    const eventName = String(req.body?.event || '').toLowerCase();
+    const eventName = String(req.body?.event || '').toLowerCase().trim();
     if (eventName !== 'messages.upsert' && eventName !== 'messages_upsert') {
+      console.info('[WhatsApp webhook] Ignored event type:', eventName || '(missing)');
       return res.status(200).json({ success: true, ignored: true, reason: 'Event not used.' });
     }
 
-    const instance = String(req.body?.instance || process.env.EVOLUTION_INSTANCE || '');
+    const instance = String(req.body?.instance || req.body?.data?.instance || process.env.EVOLUTION_INSTANCE || '');
     if (process.env.EVOLUTION_INSTANCE && instance !== process.env.EVOLUTION_INSTANCE) {
+      console.warn('[WhatsApp webhook] Ignored event for unexpected instance.');
       return res.status(202).json({ success: true, ignored: true, reason: 'Unexpected instance.' });
     }
-    const records = Array.isArray(req.body?.data) ? req.body.data : [req.body?.data];
-    const outcomes = [];
+    const records = getWebhookRecords(req.body?.data);
+    if (!records.length) {
+      console.warn('[WhatsApp webhook] messages.upsert contained no recognised message records; data type=', Array.isArray(req.body?.data) ? 'array' : typeof req.body?.data);
+      return res.status(200).json({ success: true, processed: 0, outcomes: [], reason: 'No recognised message records.' });
+    }
 
+    const outcomes = [];
     for (const record of records) {
       const parsed = extractMessage(record);
-      if (!parsed || !parsed.eventId) {
+      if (!parsed) {
+        // Do not log message text, sender identifiers, or the raw provider payload.
+        const key = record?.key;
+        const reason = !key ? 'missing-key' : key.fromMe === true ? 'outbound-message' :
+          String(key.remoteJid || '').endsWith('@g.us') ? 'group-message' : 'unsupported-or-empty-message';
+        console.info('[WhatsApp webhook] Message skipped:', reason);
         outcomes.push({ accepted: false, reason: 'No supported inbound text message.' });
         continue;
       }
+      if (!parsed.eventId) {
+        console.warn('[WhatsApp webhook] Inbound text message missing provider event ID; not saved to avoid duplicate enquiries.');
+        outcomes.push({ accepted: false, reason: 'Missing message event ID.' });
+        continue;
+      }
+
       const eventId = `${instance}:${parsed.eventId}`.slice(0, 300);
       try {
         const result = db.transaction(() => {
@@ -149,4 +207,4 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
   });
 }
 
-module.exports = { installWhatsAppWebhook };
+module.exports = { installWhatsAppWebhook, extractMessage, getWebhookRecords };

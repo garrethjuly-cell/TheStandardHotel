@@ -1794,6 +1794,37 @@ app.get(
   }
 );
 
+// Compatibility endpoint used by existing Android clients for the Resolved tab.
+app.get(
+  '/api/staff/resolved-enquiries',
+  requireRole('developer', 'administrator', 'reception', 'read_only'),
+  (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const enquiries = db.prepare(`
+        SELECT
+          e.id, e.message, e.sender_name, e.sender_phone, e.sender_email, e.sender_jid,
+          e.status, e.source, e.created_at, e.updated_at,
+          e.acknowledged_at, e.acknowledged_by_staff_id,
+          COALESCE(e.acknowledged_by_username, ack_staff.username) AS acknowledged_by_username,
+          (
+            SELECT COUNT(*) FROM enquiry_alarms a
+            WHERE a.enquiry_id = e.id AND a.dismissed_at IS NULL
+          ) AS active_alarm_count
+        FROM enquiries e
+        LEFT JOIN staff ack_staff ON ack_staff.id = e.acknowledged_by_staff_id
+        WHERE e.status = 'resolved'
+        ORDER BY e.id DESC
+        LIMIT 300
+      `).all();
+      return res.json({ success: true, enquiries });
+    } catch (error) {
+      console.error('Resolved enquiry inbox failed:', error.message);
+      return res.status(500).json({ success: false, error: 'Unable to load resolved enquiries.' });
+    }
+  }
+);
+
 // Retrieve one enquiry and its alarm state.
 app.get(
   '/api/staff/enquiries/:id',

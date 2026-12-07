@@ -96,3 +96,14 @@ test('requested WhatsApp instance is never inferred from an unrelated default', 
     EVOLUTION_INSTANCES: ''
   }, 'business-account'), null);
 });
+
+
+test('WhatsApp-origin enquiry without its saved receiving instance is not sent via the default account', async () => {
+  const route = makeReplyRoute({ delivery: { sent: true }, expectedInstance: null });
+  const req = { params: { id: '9' }, body: { message: 'Hello guest' }, session: { staff: { id: 2, username: 'reception' } } };
+  const res = { code: 200, payload: null, set() { return this; }, status(code) { this.code = code; return this; }, json(payload) { this.payload = payload; return this; } };
+  await route.handlers[1](req, res);
+  assert.equal(res.code, 503);
+  assert.equal(res.payload.code, 'WHATSAPP_RECEIVING_INSTANCE_MISSING');
+  assert.equal(route.getSent(), null);
+});

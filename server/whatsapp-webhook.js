@@ -145,11 +145,20 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
       return res.status(200).json({ success: true, ignored: true, reason: 'Event not used.' });
     }
 
-    const instance = String(req.body?.instance || req.body?.data?.instance || process.env.EVOLUTION_INSTANCE || '');
-    if (process.env.EVOLUTION_INSTANCE && instance !== process.env.EVOLUTION_INSTANCE) {
+    const instance = String(req.body?.instance || req.body?.data?.instance || process.env.EVOLUTION_INSTANCE || '').trim();
+    const allowedInstances = [...new Set([
+      ...String(process.env.EVOLUTION_INSTANCES || '').split(','),
+      String(process.env.EVOLUTION_INSTANCE || '')
+    ].map(value => value.trim()).filter(Boolean))];
+    if (allowedInstances.length && !allowedInstances.includes(instance)) {
       console.warn('[WhatsApp webhook] Ignored event for unexpected instance.');
       return res.status(202).json({ success: true, ignored: true, reason: 'Unexpected instance.' });
     }
+    if (!instance) {
+      console.warn('[WhatsApp webhook] Inbound event has no configured instance name.');
+      return res.status(202).json({ success: true, ignored: true, reason: 'Missing instance name.' });
+    }
+
     const records = getWebhookRecords(req.body?.data);
     if (!records.length) {
       console.warn('[WhatsApp webhook] messages.upsert contained no recognised message records; data type=', Array.isArray(req.body?.data) ? 'array' : typeof req.body?.data);
@@ -158,7 +167,7 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
 
     const outcomes = [];
     for (const record of records) {
-      const parsed = extractMessage(record, req.body?.sender || req.body?.data?.sender || null);
+      const parsed = extractMessage(record, record?.sender || req.body?.sender || req.body?.data?.sender || null);
       if (!parsed) {
         // Do not log message text, sender identifiers, or the raw provider payload.
         const key = record?.key;
@@ -174,18 +183,21 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
         continue;
       }
 
+      // Namespace IDs by receiving account. A retry from the same account is a
+      // duplicate, while an identical provider ID from the other account is distinct.
       const eventId = `${instance}:${parsed.eventId}`.slice(0, 300);
       try {
         const result = db.transaction(() => {
           const existing = db.prepare('SELECT enquiry_id FROM whatsapp_webhook_events WHERE event_id = ?').get(eventId);
           if (existing) return { duplicate: true, id: Number(existing.enquiry_id), deviceCount: 0 };
-          const created = db.prepare(`INSERT INTO enquiries(message,status,source,sender_name,sender_phone,sender_jid) VALUES(?,'new','whatsapp_business',?,?,?)`).run(parsed.message, parsed.senderName || null, parsed.senderPhone || null, parsed.senderJid || null);
+          const created = db.prepare(`INSERT INTO enquiries(message,status,source,sender_name,sender_phone,sender_jid,whatsapp_instance) VALUES(?,'new','whatsapp_business',?,?,?,?)`)
+            .run(parsed.message, parsed.senderName || null, parsed.senderPhone || null, parsed.senderJid || null, instance);
           const enquiryId = Number(created.lastInsertRowid);
           const devices = db.prepare('SELECT device_id FROM enquiry_devices WHERE active = 1').all();
           const addAlarm = db.prepare('INSERT OR IGNORE INTO enquiry_alarms(enquiry_id,device_id) VALUES(?,?)');
           for (const device of devices) addAlarm.run(enquiryId, device.device_id);
           db.prepare('INSERT INTO whatsapp_webhook_events(event_id,enquiry_id) VALUES(?,?)').run(eventId, enquiryId);
-          if (typeof writeAudit === 'function') writeAudit(null, 'enquiry.created', 'enquiry', enquiryId, { source: 'whatsapp_business' });
+          if (typeof writeAudit === 'function') writeAudit(null, 'enquiry.created', 'enquiry', enquiryId, { source: 'whatsapp_business', whatsapp_instance: instance });
           return { duplicate: false, id: enquiryId, deviceCount: devices.length };
         }).immediate();
 

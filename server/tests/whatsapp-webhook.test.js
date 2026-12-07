@@ -84,3 +84,92 @@ test('outbound, group and non-text messages are not converted into enquiries', (
   assert.equal(extractMessage({ key: { id: 'group', fromMe: false, remoteJid: '123@g.us' }, message: { conversation: 'group text' } }), null);
   assert.equal(extractMessage({ key: { id: 'media', fromMe: false, remoteJid: '263771234567@s.whatsapp.net' }, message: { audioMessage: {} } }), null);
 });
+
+
+test('each distinct inbound message from a returning sender creates a separate enquiry', async () => {
+  const oldToken = process.env.EVOLUTION_WEBHOOK_TOKEN;
+  const oldInstance = process.env.EVOLUTION_INSTANCE;
+  process.env.EVOLUTION_WEBHOOK_TOKEN = 'test-only-evolution-token';
+  process.env.EVOLUTION_INSTANCE = '';
+  const db = new Database(':memory:');
+  db.pragma('foreign_keys = ON');
+  db.exec(`CREATE TABLE staff(id INTEGER PRIMARY KEY, username TEXT NOT NULL);
+    INSERT INTO staff VALUES(1,'staff-a');`);
+  let route;
+  const app = { post: (path, ...handlers) => { if (path === '/webhook/whatsapp') route = handlers; }, get() {} };
+  const deliveries = [];
+  installWhatsAppWebhook(app, db, async (tokens, enquiry) => { deliveries.push(enquiry); return { invalidTokens: [] }; }, () => {});
+  const invoke = async id => {
+    const req = {
+      get: name => name.toLowerCase() === 'authorization' ? 'Bearer test-only-evolution-token' : undefined,
+      body: { event: 'messages.upsert', instance: 'main-account', data: {
+        key: { id, fromMe: false, remoteJid: '263771234567@s.whatsapp.net' },
+        pushName: 'Returning Guest', message: { conversation: 'Another booking enquiry' }
+      } }
+    };
+    const res = { code: 200, payload: null, status(code) { this.code = code; return this; }, set() { return this; }, json(value) { this.payload = value; return this; } };
+    await route[2](req, res);
+    return res;
+  };
+  try {
+    const first = await invoke('unique-message-1');
+    const second = await invoke('unique-message-2');
+    const retry = await invoke('unique-message-2');
+    assert.equal(first.payload.outcomes[0].duplicate, false);
+    assert.equal(second.payload.outcomes[0].duplicate, false);
+    assert.equal(retry.payload.outcomes[0].duplicate, true);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM enquiries WHERE source='whatsapp_business'").get().n, 2);
+    assert.deepEqual(db.prepare('SELECT whatsapp_instance FROM enquiries ORDER BY id').all().map(row => row.whatsapp_instance), ['main-account', 'main-account']);
+    assert.equal(deliveries.length, 2);
+  } finally {
+    db.close();
+    if (oldToken === undefined) delete process.env.EVOLUTION_WEBHOOK_TOKEN; else process.env.EVOLUTION_WEBHOOK_TOKEN = oldToken;
+    if (oldInstance === undefined) delete process.env.EVOLUTION_INSTANCE; else process.env.EVOLUTION_INSTANCE = oldInstance;
+  }
+});
+
+
+test('messages from each configured Baileys instance create enquiries independently', async () => {
+  const oldToken = process.env.EVOLUTION_WEBHOOK_TOKEN;
+  const oldInstance = process.env.EVOLUTION_INSTANCE;
+  const oldInstances = process.env.EVOLUTION_INSTANCES;
+  process.env.EVOLUTION_WEBHOOK_TOKEN = 'test-only-evolution-token';
+  process.env.EVOLUTION_INSTANCE = '';
+  process.env.EVOLUTION_INSTANCES = 'main-account,business-account';
+  const db = new Database(':memory:');
+  db.pragma('foreign_keys = ON');
+  db.exec(`CREATE TABLE staff(id INTEGER PRIMARY KEY, username TEXT NOT NULL);
+    INSERT INTO staff VALUES(1,'staff-a');`);
+  let route;
+  const app = { post: (path, ...handlers) => { if (path === '/webhook/whatsapp') route = handlers; } };
+  const deliveries = [];
+  installWhatsAppWebhook(app, db, async (tokens, enquiry) => { deliveries.push(enquiry); return { invalidTokens: [] }; }, () => {});
+  const invoke = async instance => {
+    const req = {
+      get: name => name.toLowerCase() === 'authorization' ? 'Bearer test-only-evolution-token' : undefined,
+      body: { event: 'messages.upsert', instance, data: {
+        key: { id: 'same-provider-id', fromMe: false, remoteJid: '263771234567@s.whatsapp.net' },
+        pushName: 'Returning Guest', message: { conversation: 'Please help with a booking.' }
+      } }
+    };
+    const res = { code: 200, payload: null, status(code) { this.code = code; return this; }, set() { return this; }, json(value) { this.payload = value; return this; } };
+    await route[2](req, res);
+    return res;
+  };
+  try {
+    const main = await invoke('main-account');
+    const business = await invoke('business-account');
+    const rejected = await invoke('unconfigured-account');
+    assert.equal(main.payload.outcomes[0].accepted, true);
+    assert.equal(business.payload.outcomes[0].accepted, true);
+    assert.equal(rejected.code, 202);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM enquiries WHERE source='whatsapp_business'").get().n, 2);
+    assert.deepEqual(db.prepare('SELECT whatsapp_instance FROM enquiries ORDER BY id').all().map(row => row.whatsapp_instance), ['main-account', 'business-account']);
+    assert.equal(deliveries.length, 2);
+  } finally {
+    db.close();
+    if (oldToken === undefined) delete process.env.EVOLUTION_WEBHOOK_TOKEN; else process.env.EVOLUTION_WEBHOOK_TOKEN = oldToken;
+    if (oldInstance === undefined) delete process.env.EVOLUTION_INSTANCE; else process.env.EVOLUTION_INSTANCE = oldInstance;
+    if (oldInstances === undefined) delete process.env.EVOLUTION_INSTANCES; else process.env.EVOLUTION_INSTANCES = oldInstances;
+  }
+});

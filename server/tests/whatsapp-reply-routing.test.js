@@ -86,3 +86,13 @@ test('WhatsApp direct-send failure does not hand off to the WhatsApp app', async
   assert.equal(Object.hasOwn(res.payload, 'fallback_url'), false);
   assert.equal(route.getSent().instance, 'business-account');
 });
+
+
+test('requested WhatsApp instance is never inferred from an unrelated default', () => {
+  assert.equal(getEvolutionConfig({
+    EVOLUTION_API_URL: 'https://evolution.example.test',
+    EVOLUTION_API_KEY: 'test-key',
+    EVOLUTION_INSTANCE: '',
+    EVOLUTION_INSTANCES: ''
+  }, 'business-account'), null);
+});

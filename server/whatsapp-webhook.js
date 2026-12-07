@@ -145,7 +145,7 @@ function extractContact(data) {
 }
 
 function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
-  db.exec(\`
+  db.exec(`
     CREATE TABLE IF NOT EXISTS enquiries (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       message TEXT NOT NULL,
@@ -181,7 +181,7 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
     CREATE INDEX IF NOT EXISTS idx_enquiries_status ON enquiries(status);
     CREATE INDEX IF NOT EXISTS idx_enquiry_alarms_active ON enquiry_alarms(device_id, dismissed_at);
     CREATE INDEX IF NOT EXISTS idx_enquiry_devices_staff ON enquiry_devices(staff_id, active);
-  \`);
+  `);
   applyEnquiryAccountabilityMigration(db);
 
   const webhookJson = express.json({ limit: '1mb', strict: true });
@@ -222,12 +222,12 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
       for (const record of contacts) {
         const contact = extractContact(record || {});
         if (!contact) continue;
-        db.prepare(\`
+        db.prepare(`
           INSERT INTO whatsapp_contacts(instance, phone, contact_name)
           VALUES(?,?,?)
           ON CONFLICT(instance,phone) DO UPDATE SET
             contact_name=excluded.contact_name, updated_at=CURRENT_TIMESTAMP
-        \`).run(instance, contact.phone, contact.name);
+        `).run(instance, contact.phone, contact.name);
         updated++;
       }
       console.info('[WhatsApp webhook] Contact sync processed:', { instance, updated });
@@ -274,12 +274,12 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
           const senderName = savedContact?.contact_name || parsed.senderName || null;
           const messageAt = parsed.timestamp ? new Date(parsed.timestamp * 1000).toISOString() : null;
           const messageAtHarare = formatHarareTimestamp(parsed.timestamp);
-          const created = db.prepare(\`
+          const created = db.prepare(`
             INSERT INTO enquiries(
               message,status,source,sender_name,sender_phone,sender_jid,whatsapp_instance,
               whatsapp_message_timestamp,whatsapp_message_at,whatsapp_message_at_harare
             ) VALUES(?,'new','whatsapp_business',?,?,?,?,?,?,?)
-          \`).run(
+          `).run(
             parsed.message, senderName, parsed.senderPhone, parsed.senderJid, instance,
             parsed.timestamp, messageAt, messageAtHarare
           );

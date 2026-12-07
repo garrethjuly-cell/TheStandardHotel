@@ -188,7 +188,7 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
         const result = db.transaction(() => {
           const existing = db.prepare('SELECT enquiry_id FROM whatsapp_webhook_events WHERE event_id = ?').get(eventId);
           if (existing) return { duplicate: true, id: Number(existing.enquiry_id), deviceCount: 0 };
-          const created = db.prepare(`INSERT INTO enquiries(message,status,source,sender_name,sender_phone,sender_jid,whatsapp_instance) VALUES(?,'new','whatsapp_business',?,?,?,?,?)`)
+          const created = db.prepare(`INSERT INTO enquiries(message,status,source,sender_name,sender_phone,sender_jid,whatsapp_instance) VALUES(?,'new','whatsapp_business',?,?,?,?)`)
             .run(parsed.message, parsed.senderName || null, parsed.senderPhone || null, parsed.senderJid || null, instance);
           const enquiryId = Number(created.lastInsertRowid);
           const devices = db.prepare('SELECT device_id FROM enquiry_devices WHERE active = 1').all();

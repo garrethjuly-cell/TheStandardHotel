@@ -16,8 +16,10 @@ function buildWhatsAppFallbackUrl(phone, message) {
 function getEvolutionConfig(env = process.env, requestedInstance = null) {
   const baseUrl = String(env.EVOLUTION_API_URL || '').trim().replace(/\/+$/, '');
   const apiKey = String(env.EVOLUTION_API_KEY || '').trim();
-  const configuredInstances = String(env.EVOLUTION_INSTANCES || env.EVOLUTION_INSTANCE || '')
-    .split(',').map(value => value.trim()).filter(Boolean);
+  const configuredInstances = [...new Set([
+    ...String(env.EVOLUTION_INSTANCES || '').split(','),
+    String(env.EVOLUTION_INSTANCE || '')
+  ].map(value => value.trim()).filter(Boolean))];
   const legacyDefault = String(env.EVOLUTION_INSTANCE || '').trim();
   const defaultInstance = legacyDefault || configuredInstances[0] || '';
   const wantedInstance = String(requestedInstance || defaultInstance).trim();

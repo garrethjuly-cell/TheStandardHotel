@@ -21,7 +21,7 @@ test('Evolution WhatsApp webhook authenticates, creates one enquiry/alarm, and d
   db.prepare('INSERT INTO enquiry_devices(device_id,staff_id,fcm_token,active) VALUES(?,?,?,1)').run('device-android-0002', 2, 'token-b');
   const request = {
     get: name => name.toLowerCase() === 'authorization' ? 'Bearer test-only-evolution-token' : undefined,
-    body: { event: 'messages.upsert', instance: 'test-instance', data: { key: { id: 'event-1', fromMe: false, remoteJid: '263771234567@s.whatsapp.net' }, message: { conversation: 'Please reserve a room.' } } }
+    body: { event: 'messages.upsert', instance: 'test-instance', sender: '263771234567@s.whatsapp.net', data: { key: { id: 'event-1', fromMe: false, remoteJid: '123456789012345@lid' }, pushName: 'Guest', message: { conversation: 'Please reserve a room.' } } }
   };
   const invoke = async (req) => {
     const response = { code: 200, payload: null, status(code) { this.code = code; return this; }, set() { return this; }, json(value) { this.payload = value; return this; } };

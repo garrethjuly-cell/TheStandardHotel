@@ -6,7 +6,7 @@ const { applyEnquiryAccountabilityMigration } = require('./enquiry-accountabilit
 
 function safeBearerMatch(header, expected) {
   if (typeof header !== 'string' || typeof expected !== 'string' || !expected) return false;
-  const supplied = Buffer.from(header.replace(/^Bearer\\s+/i, '').trim());
+  const supplied = Buffer.from(header.replace(/^Bearer\s+/i, '').trim());
   const wanted = Buffer.from(expected);
   return supplied.length === wanted.length && crypto.timingSafeEqual(supplied, wanted);
 }
@@ -43,15 +43,15 @@ function extractMessage(data) {
   const phoneCandidates = [key.senderPn, data.senderPn, key.remoteJidAlt, data.remoteJidAlt, remoteJid];
   let senderPhone = null;
   for (const candidate of phoneCandidates) {
-    if (typeof candidate !== 'string' || !candidate.trim() || /@(lid|g\\.us|broadcast)$/i.test(candidate.trim())) continue;
+    if (typeof candidate !== 'string' || !candidate.trim() || /@(lid|g\.us|broadcast)$/i.test(candidate.trim())) continue;
     const userPart = candidate.trim().split('@')[0].split(':')[0];
-    const digits = userPart.replace(/\\D/g, '');
+    const digits = userPart.replace(/\D/g, '');
     if (digits.length >= 8 && digits.length <= 15) { senderPhone = digits; break; }
   }
   return {
     eventId: String(key.id || ''),
     remoteJid,
-    sender: remoteJid.replace(/@s\\.whatsapp\\.net$/, ''),
+    sender: remoteJid.replace(/@s\.whatsapp\.net$/, ''),
     senderPhone,
     senderName: String(data.pushName || data.pushname || data.notifyName || data.senderName || '').trim().slice(0, 160) || null,
     senderJid: remoteJid.slice(0, 200),

@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('../sqlite-adapter');
-const { installWhatsAppWebhook } = require('../whatsapp-webhook');
+const { installWhatsAppWebhook, extractMessage, getWebhookRecords } = require('../whatsapp-webhook');
 
 test('Evolution WhatsApp webhook authenticates, creates one enquiry/alarm, and deduplicates retries', async () => {
   const oldToken = process.env.EVOLUTION_WEBHOOK_TOKEN;
@@ -14,7 +14,7 @@ test('Evolution WhatsApp webhook authenticates, creates one enquiry/alarm, and d
   db.exec(`CREATE TABLE staff(id INTEGER PRIMARY KEY, username TEXT NOT NULL);
     INSERT INTO staff VALUES(1,'staff-a'),(2,'staff-b');`);
   let route;
-  const app = { post: (path, handler) => { if (path === '/webhook/whatsapp') route = handler; } };
+  const app = { post: (path, ...handlers) => { if (path === '/webhook/whatsapp') route = handlers; } };
   const deliveries = [];
   installWhatsAppWebhook(app, db, async (tokens, enquiry) => { deliveries.push({ tokens, enquiry }); return { invalidTokens: [] }; }, () => {});
   db.prepare('INSERT INTO enquiry_devices(device_id,staff_id,fcm_token,active) VALUES(?,?,?,1)').run('device-android-0001', 1, 'token-a');
@@ -25,10 +25,11 @@ test('Evolution WhatsApp webhook authenticates, creates one enquiry/alarm, and d
   };
   const invoke = async (req) => {
     const response = { code: 200, payload: null, status(code) { this.code = code; return this; }, set() { return this; }, json(value) { this.payload = value; return this; } };
-    await route(req, response);
+    await route[2](req, response);
     return response;
   };
   try {
+    assert.equal(route.length, 3, 'webhook has isolated JSON parser, parser error handler, and request handler');
     const first = await invoke(request);
     assert.equal(first.code, 200);
     assert.equal(first.payload.outcomes[0].accepted, true);
@@ -45,4 +46,30 @@ test('Evolution WhatsApp webhook authenticates, creates one enquiry/alarm, and d
     if (oldToken === undefined) delete process.env.EVOLUTION_WEBHOOK_TOKEN; else process.env.EVOLUTION_WEBHOOK_TOKEN = oldToken;
     if (oldInstance === undefined) delete process.env.EVOLUTION_INSTANCE; else process.env.EVOLUTION_INSTANCE = oldInstance;
   }
+});
+
+test('incoming plain text extraction supports Evolution nested wrappers and sender aliases', () => {
+  const parsed = extractMessage({
+    key: { id: 'nested-1', fromMe: false, remoteJid: '123456789012345@lid', remoteJidAlt: '263771234567@s.whatsapp.net' },
+    pushName: 'Guest',
+    message: { ephemeralMessage: { message: { conversation: '  Hello hotel  ' } } }
+  });
+  assert.equal(parsed.message, 'Hello hotel');
+  assert.equal(parsed.eventId, 'nested-1');
+  assert.equal(parsed.senderPhone, '263771234567');
+  assert.equal(parsed.senderName, 'Guest');
+});
+
+test('webhook record normalizer accepts object, array and nested messages forms', () => {
+  const record = { key: { id: 'id' }, message: { conversation: 'Hi' } };
+  assert.deepEqual(getWebhookRecords(record), [record]);
+  assert.deepEqual(getWebhookRecords([record]), [record]);
+  assert.deepEqual(getWebhookRecords({ messages: [record] }), [record]);
+  assert.deepEqual(getWebhookRecords({ data: { messages: [record] } }), [record]);
+});
+
+test('outbound, group and non-text messages are not converted into enquiries', () => {
+  assert.equal(extractMessage({ key: { id: 'out', fromMe: true, remoteJid: '263771234567@s.whatsapp.net' }, message: { conversation: 'sent by hotel' } }), null);
+  assert.equal(extractMessage({ key: { id: 'group', fromMe: false, remoteJid: '123@g.us' }, message: { conversation: 'group text' } }), null);
+  assert.equal(extractMessage({ key: { id: 'media', fromMe: false, remoteJid: '263771234567@s.whatsapp.net' }, message: { audioMessage: {} } }), null);
 });

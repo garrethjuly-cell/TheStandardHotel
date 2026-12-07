@@ -146,8 +146,10 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
     }
 
     const instance = String(req.body?.instance || req.body?.data?.instance || process.env.EVOLUTION_INSTANCE || '').trim();
-    const allowedInstances = String(process.env.EVOLUTION_INSTANCES || process.env.EVOLUTION_INSTANCE || '')
-      .split(',').map(value => value.trim()).filter(Boolean);
+    const allowedInstances = [...new Set([
+      ...String(process.env.EVOLUTION_INSTANCES || '').split(','),
+      String(process.env.EVOLUTION_INSTANCE || '')
+    ].map(value => value.trim()).filter(Boolean))];
     if (allowedInstances.length && !allowedInstances.includes(instance)) {
       console.warn('[WhatsApp webhook] Ignored event for unexpected instance.');
       return res.status(202).json({ success: true, ignored: true, reason: 'Unexpected instance.' });

@@ -119,7 +119,7 @@ test('each distinct inbound message from a returning sender creates a separate e
     assert.equal(second.payload.outcomes[0].duplicate, false);
     assert.equal(retry.payload.outcomes[0].duplicate, true);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM enquiries WHERE source='whatsapp_business'").get().n, 2);
-    assert.deepEqual(db.prepare('SELECT whatsapp_instance FROM enquiries ORDER BY id').all().map(row => row.whatsapp_instance), ['main-account', 'business-account']);
+    assert.deepEqual(db.prepare('SELECT whatsapp_instance FROM enquiries ORDER BY id').all().map(row => row.whatsapp_instance), ['main-account', 'main-account']);
     assert.equal(deliveries.length, 2);
   } finally {
     db.close();
@@ -164,6 +164,7 @@ test('messages from each configured Baileys instance create enquiries independen
     assert.equal(business.payload.outcomes[0].accepted, true);
     assert.equal(rejected.code, 202);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM enquiries WHERE source='whatsapp_business'").get().n, 2);
+    assert.deepEqual(db.prepare('SELECT whatsapp_instance FROM enquiries ORDER BY id').all().map(row => row.whatsapp_instance), ['main-account', 'business-account']);
     assert.equal(deliveries.length, 2);
   } finally {
     db.close();

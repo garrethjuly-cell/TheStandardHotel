@@ -64,31 +64,6 @@ function extractMessage(data, envelopeSender = null) {
   };
 }
 
-function normalizeMetaMessage(message, contacts = []) {
-  if (!message || typeof message !== 'object' || !message.id || !message.from) return null;
-  const contact = contacts.find(item => item?.wa_id === message.from);
-  let body = '';
-  if (message.type === 'text') body = message.text?.body || '';
-  else if (message.type === 'button') body = message.button?.text || '';
-  else if (message.type === 'interactive') {
-    body = message.interactive?.button_reply?.title || message.interactive?.list_reply?.title || '';
-  } else if (message.type === 'image') body = message.image?.caption || '';
-  else if (message.type === 'video') body = message.video?.caption || '';
-  else if (message.type === 'document') body = message.document?.caption || message.document?.filename || '';
-  else if (message.type === 'location') {
-    const location = message.location || {};
-    body = [location.name, location.address, location.latitude, location.longitude].filter(value => value !== undefined && value !== null && value !== '').join(' — ');
-  }
-  if (!String(body).trim()) return null;
-  return {
-    key: { id: String(message.id), fromMe: false, remoteJid: `${message.from}@s.whatsapp.net` },
-    pushName: contact?.profile?.name || null,
-    message: { conversation: String(body) },
-    messageTimestamp: message.timestamp || null,
-    sender: message.from
-  };
-}
-
 function getWebhookRecords(data) {
   if (Array.isArray(data)) return data;
   if (!data || typeof data !== 'object') return [];
@@ -108,19 +83,6 @@ function getWebhookRecords(data) {
   }
   if (data.message?.key && data.message?.message) return [data.message];
   return [];
-}
-
-function isMetaWhatsAppWebhook(body) {
-  return body?.object === 'whatsapp_business_account' && Array.isArray(body?.entry);
-}
-
-function safeMetaSignature(rawBody, signature, appSecret) {
-  if (typeof signature !== 'string' || !/^sha256=[a-f0-9]{64}$/i.test(signature) ||
-      typeof appSecret !== 'string' || !appSecret) return false;
-  const expected = 'sha256=' + crypto.createHmac('sha256', appSecret).update(rawBody).digest('hex');
-  const suppliedBuffer = Buffer.from(signature);
-  const expectedBuffer = Buffer.from(expected);
-  return suppliedBuffer.length === expectedBuffer.length && crypto.timingSafeEqual(suppliedBuffer, expectedBuffer);
 }
 
 function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
@@ -166,7 +128,7 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
 
   // Evolution may include message metadata/media payloads larger than ordinary API JSON.
   // Keep this parser isolated to the webhook and cap it at 1 MiB.
-  const webhookJson = express.json({ limit: '1mb', strict: true, verify(req, res, buffer) { req.rawBody = Buffer.from(buffer); } });
+  const webhookJson = express.json({ limit: '1mb', strict: true });
   function webhookParserError(error, req, res, next) {
     if (!error) return next();
     if (error.type === 'entity.too.large' || error.status === 413) {
@@ -177,36 +139,15 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
     return res.status(400).json({ success: false, error: 'Invalid WhatsApp webhook JSON.' });
   }
 
-  // Meta verification handshake for WhatsApp Cloud API webhooks.
-  app.get('/webhook/whatsapp', (req, res) => {
-    const verifyToken = process.env.META_WHATSAPP_VERIFY_TOKEN;
-    const mode = req.query['hub.mode'];
-    const token = req.query['hub.verify_token'];
-    const challenge = req.query['hub.challenge'];
-    if (verifyToken && mode === 'subscribe' && token === verifyToken && typeof challenge === 'string') {
-      return res.status(200).type('text/plain').send(challenge);
-    }
-    return res.sendStatus(403);
-  });
-
   app.post('/webhook/whatsapp', webhookJson, webhookParserError, async (req, res) => {
     res.set('Cache-Control', 'no-store');
-    const isMeta = isMetaWhatsAppWebhook(req.body);
-    if (isMeta) {
-      const rawBody = req.rawBody;
-      // Express JSON normally consumes the stream; the raw body is captured below by verify.
-      if (!safeMetaSignature(rawBody || Buffer.alloc(0), req.get('x-hub-signature-256'), process.env.META_WHATSAPP_APP_SECRET)) {
-        return res.status(401).json({ success: false, error: 'Unauthorized WhatsApp Cloud API webhook.' });
-      }
-    } else {
-      const secret = process.env.EVOLUTION_WEBHOOK_TOKEN;
-      if (!safeBearerMatch(req.get('authorization'), secret)) {
-        return res.status(401).json({ success: false, error: 'Unauthorized webhook.' });
-      }
+    const secret = process.env.EVOLUTION_WEBHOOK_TOKEN;
+    if (!safeBearerMatch(req.get('authorization'), secret)) {
+      return res.status(401).json({ success: false, error: 'Unauthorized webhook.' });
     }
 
     const eventName = String(req.body?.event || '').toLowerCase().trim();
-    if (!isMeta && eventName !== 'messages.upsert' && eventName !== 'messages_upsert') {
+    if (eventName !== 'messages.upsert' && eventName !== 'messages_upsert') {
       console.info('[WhatsApp webhook] Ignored event type:', eventName || '(missing)');
       return res.status(200).json({ success: true, ignored: true, reason: 'Event not used.' });
     }
@@ -214,11 +155,11 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
     const instance = String(req.body?.instance || req.body?.data?.instance || process.env.EVOLUTION_INSTANCE || '');
     const allowedInstances = String(process.env.EVOLUTION_INSTANCES || process.env.EVOLUTION_INSTANCE || '')
       .split(',').map(value => value.trim()).filter(Boolean);
-    if (!isMeta && allowedInstances.length && !allowedInstances.includes(instance)) {
+    if (allowedInstances.length && !allowedInstances.includes(instance)) {
       console.warn('[WhatsApp webhook] Ignored event for unexpected instance.');
       return res.status(202).json({ success: true, ignored: true, reason: 'Unexpected instance.' });
     }
-    const records = getWebhookRecords(isMeta ? req.body : req.body?.data);
+    const records = getWebhookRecords(req.body?.data);
     if (!records.length) {
       console.warn('[WhatsApp webhook] messages.upsert contained no recognised message records; data type=', Array.isArray(req.body?.data) ? 'array' : typeof req.body?.data);
       return res.status(200).json({ success: true, processed: 0, outcomes: [], reason: 'No recognised message records.' });
@@ -279,4 +220,4 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
   });
 }
 
-module.exports = { installWhatsAppWebhook, extractMessage, getWebhookRecords, isMetaWhatsAppWebhook, normalizeMetaMessage, safeMetaSignature };
+module.exports = { installWhatsAppWebhook, extractMessage, getWebhookRecords };

@@ -7,7 +7,7 @@ const { normalizeE164Phone } = require('./phone-normalization');
 
 function safeBearerMatch(header, expected) {
   if (typeof header !== 'string' || typeof expected !== 'string' || !expected) return false;
-  const supplied = Buffer.from(header.replace(/^Bearer\\s+/i, '').trim());
+  const supplied = Buffer.from(header.replace(/^Bearer\s+/i, '').trim());
   const wanted = Buffer.from(expected);
   return supplied.length === wanted.length && crypto.timingSafeEqual(supplied, wanted);
 }
@@ -31,7 +31,7 @@ function toUnixSeconds(value) {
   if (value && typeof value === 'object') {
     value = value.low ?? value.seconds ?? value.toNumber?.() ?? null;
   }
-  if (typeof value === 'string' && /^\\d+$/.test(value.trim())) value = Number(value.trim());
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) value = Number(value.trim());
   const number = Number(value);
   if (!Number.isFinite(number) || number <= 0) return null;
   const seconds = number > 100000000000 ? Math.floor(number / 1000) : Math.floor(number);
@@ -47,15 +47,16 @@ function formatHarareTimestamp(seconds) {
     hourCycle: 'h23'
   }).formatToParts(new Date(seconds * 1000));
   const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day} ${values.hour}:${values.minute}:${values.second} GMT+2`;
+  return values.year + '-' + values.month + '-' + values.day + ' ' +
+    values.hour + ':' + values.minute + ':' + values.second + ' GMT+2';
 }
 
 function phoneFromCandidate(candidate) {
   if (typeof candidate !== 'string' || !candidate.trim()) return null;
   const raw = candidate.trim();
-  if (/@(lid|g\\.us|broadcast|newsletter)$/i.test(raw)) return null;
+  if (/@(lid|g\.us|broadcast|newsletter)$/i.test(raw)) return null;
   const userPart = raw.split('@')[0].split(':')[0];
-  const digits = userPart.replace(/\\D/g, '');
+  const digits = userPart.replace(/\D/g, '');
   if (digits.length < 8 || digits.length > 15) return null;
   return normalizeE164Phone('+' + digits);
 }
@@ -64,7 +65,7 @@ function extractMessage(data, envelopeSender = null) {
   const key = data && data.key;
   if (!key || key.fromMe === true || String(key.fromMe).toLowerCase() === 'true') return null;
   const remoteJid = String(key.remoteJid || '');
-  if (!remoteJid || /@(g\\.us|broadcast|newsletter)$/i.test(remoteJid) || remoteJid === 'status@broadcast') return null;
+  if (!remoteJid || /@(g\.us|broadcast|newsletter)$/i.test(remoteJid) || remoteJid === 'status@broadcast') return null;
   const message = unwrapMessage(data.message);
   const text = message.conversation
     || message.extendedTextMessage?.text
@@ -93,7 +94,7 @@ function extractMessage(data, envelopeSender = null) {
   return {
     eventId: String(key.id || ''),
     remoteJid,
-    sender: remoteJid.replace(/@s\\.whatsapp\\.net$/, ''),
+    sender: remoteJid.replace(/@s\.whatsapp\.net$/, ''),
     senderPhone,
     senderName: String(
       data.contact?.name || data.contact?.notify || data.name || data.pushName ||
@@ -144,7 +145,7 @@ function extractContact(data) {
 }
 
 function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
-  db.exec(`
+  db.exec(\`
     CREATE TABLE IF NOT EXISTS enquiries (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       message TEXT NOT NULL,
@@ -180,7 +181,7 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
     CREATE INDEX IF NOT EXISTS idx_enquiries_status ON enquiries(status);
     CREATE INDEX IF NOT EXISTS idx_enquiry_alarms_active ON enquiry_alarms(device_id, dismissed_at);
     CREATE INDEX IF NOT EXISTS idx_enquiry_devices_staff ON enquiry_devices(staff_id, active);
-  `);
+  \`);
   applyEnquiryAccountabilityMigration(db);
 
   const webhookJson = express.json({ limit: '1mb', strict: true });
@@ -221,19 +222,19 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
       for (const record of contacts) {
         const contact = extractContact(record || {});
         if (!contact) continue;
-        db.prepare(`
+        db.prepare(\`
           INSERT INTO whatsapp_contacts(instance, phone, contact_name)
           VALUES(?,?,?)
           ON CONFLICT(instance,phone) DO UPDATE SET
             contact_name=excluded.contact_name, updated_at=CURRENT_TIMESTAMP
-        `).run(instance, contact.phone, contact.name);
+        \`).run(instance, contact.phone, contact.name);
         updated++;
       }
       console.info('[WhatsApp webhook] Contact sync processed:', { instance, updated });
       return res.status(200).json({ success: true, contactsUpdated: updated });
     }
 
-    if (eventName !== 'messages.upsert' && eventName !== 'messages.upsert') {
+    if (eventName !== 'messages.upsert') {
       console.info('[WhatsApp webhook] Ignored event type:', eventName || '(missing)');
       return res.status(200).json({ success: true, ignored: true, reason: 'Event not used.' });
     }
@@ -251,7 +252,7 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
         const key = record?.key;
         const remoteJid = String(key?.remoteJid || '');
         const reason = !key ? 'missing-key' : key.fromMe === true || String(key.fromMe).toLowerCase() === 'true' ? 'outbound-message' :
-          /@(g\\.us|broadcast|newsletter)$/i.test(remoteJid) ? 'non-direct-chat' : 'unsupported-or-empty-message';
+          /@(g\.us|broadcast|newsletter)$/i.test(remoteJid) ? 'non-direct-chat' : 'unsupported-or-empty-message';
         console.info('[WhatsApp webhook] Message skipped:', reason);
         outcomes.push({ accepted: false, reason: 'No supported inbound text message.' });
         continue;
@@ -262,7 +263,7 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
         continue;
       }
 
-      const eventId = `${instance}:${parsed.eventId}`.slice(0, 300);
+      const eventId = (instance + ':' + parsed.eventId).slice(0, 300);
       try {
         const result = db.transaction(() => {
           const existing = db.prepare('SELECT enquiry_id FROM whatsapp_webhook_events WHERE event_id = ?').get(eventId);
@@ -273,12 +274,12 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
           const senderName = savedContact?.contact_name || parsed.senderName || null;
           const messageAt = parsed.timestamp ? new Date(parsed.timestamp * 1000).toISOString() : null;
           const messageAtHarare = formatHarareTimestamp(parsed.timestamp);
-          const created = db.prepare(`
+          const created = db.prepare(\`
             INSERT INTO enquiries(
               message,status,source,sender_name,sender_phone,sender_jid,whatsapp_instance,
               whatsapp_message_timestamp,whatsapp_message_at,whatsapp_message_at_harare
             ) VALUES(?,'new','whatsapp_business',?,?,?,?,?,?,?)
-          `).run(
+          \`).run(
             parsed.message, senderName, parsed.senderPhone, parsed.senderJid, instance,
             parsed.timestamp, messageAt, messageAtHarare
           );

@@ -76,7 +76,7 @@ function extractMessage(data, envelopeSender = null) {
     || message.listResponseMessage?.title
     || message.templateButtonReplyMessage?.selectedDisplayText
     || message.interactiveResponseMessage?.body?.text;
-  const body = typeof text === 'string' ? text : '';
+  const body = typeof text === 'string' ? text.trim() : '';
   if (!body.trim()) return null;
 
   const phoneCandidates = [

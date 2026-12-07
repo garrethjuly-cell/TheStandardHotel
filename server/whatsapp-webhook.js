@@ -6,7 +6,7 @@ const { applyEnquiryAccountabilityMigration } = require('./enquiry-accountabilit
 
 function safeBearerMatch(header, expected) {
   if (typeof header !== 'string' || typeof expected !== 'string' || !expected) return false;
-  const supplied = Buffer.from(header.replace(/^Bearer\s+/i, '').trim());
+  const supplied = Buffer.from(header.replace(/^Bearer\\s+/i, '').trim());
   const wanted = Buffer.from(expected);
   return supplied.length === wanted.length && crypto.timingSafeEqual(supplied, wanted);
 }
@@ -47,15 +47,15 @@ function extractMessage(data, envelopeSender = null) {
   ];
   let senderPhone = null;
   for (const candidate of phoneCandidates) {
-    if (typeof candidate !== 'string' || !candidate.trim() || /@(lid|g\.us|broadcast)$/i.test(candidate.trim())) continue;
+    if (typeof candidate !== 'string' || !candidate.trim() || /@(lid|g\\.us|broadcast)$/i.test(candidate.trim())) continue;
     const userPart = candidate.trim().split('@')[0].split(':')[0];
-    const digits = userPart.replace(/\D/g, '');
+    const digits = userPart.replace(/\\D/g, '');
     if (digits.length >= 8 && digits.length <= 15) { senderPhone = digits; break; }
   }
   return {
     eventId: String(key.id || ''),
     remoteJid,
-    sender: remoteJid.replace(/@s\.whatsapp\.net$/, ''),
+    sender: remoteJid.replace(/@s\\.whatsapp\\.net$/, ''),
     senderPhone,
     senderName: String(data.pushName || data.pushname || data.notifyName || data.senderName || '').trim().slice(0, 160) || null,
     senderJid: remoteJid.slice(0, 200),
@@ -67,13 +67,6 @@ function extractMessage(data, envelopeSender = null) {
 function getWebhookRecords(data) {
   if (Array.isArray(data)) return data;
   if (!data || typeof data !== 'object') return [];
-  // Meta WhatsApp Cloud API webhook: object -> entry[] -> changes[] -> value.messages[].
-  if (Array.isArray(data.entry)) {
-    return data.entry.flatMap(entry => (entry?.changes || []).flatMap(change => {
-      const value = change?.value || {};
-      return (value.messages || []).map(message => normalizeMetaMessage(message, value.contacts || [])).filter(Boolean);
-    }));
-  }
   if (Array.isArray(data.messages)) return data.messages;
   if (data.key && data.message) return [data];
   if (data.data && typeof data.data === 'object') {
@@ -152,13 +145,18 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
       return res.status(200).json({ success: true, ignored: true, reason: 'Event not used.' });
     }
 
-    const instance = String(req.body?.instance || req.body?.data?.instance || process.env.EVOLUTION_INSTANCE || '');
+    const instance = String(req.body?.instance || req.body?.data?.instance || process.env.EVOLUTION_INSTANCE || '').trim();
     const allowedInstances = String(process.env.EVOLUTION_INSTANCES || process.env.EVOLUTION_INSTANCE || '')
       .split(',').map(value => value.trim()).filter(Boolean);
     if (allowedInstances.length && !allowedInstances.includes(instance)) {
       console.warn('[WhatsApp webhook] Ignored event for unexpected instance.');
       return res.status(202).json({ success: true, ignored: true, reason: 'Unexpected instance.' });
     }
+    if (!instance) {
+      console.warn('[WhatsApp webhook] Inbound event has no configured instance name.');
+      return res.status(202).json({ success: true, ignored: true, reason: 'Missing instance name.' });
+    }
+
     const records = getWebhookRecords(req.body?.data);
     if (!records.length) {
       console.warn('[WhatsApp webhook] messages.upsert contained no recognised message records; data type=', Array.isArray(req.body?.data) ? 'array' : typeof req.body?.data);
@@ -183,18 +181,21 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
         continue;
       }
 
+      // Namespace IDs by receiving account. A retry from the same account is a
+      // duplicate, while an identical provider ID from the other account is distinct.
       const eventId = `${instance}:${parsed.eventId}`.slice(0, 300);
       try {
         const result = db.transaction(() => {
           const existing = db.prepare('SELECT enquiry_id FROM whatsapp_webhook_events WHERE event_id = ?').get(eventId);
           if (existing) return { duplicate: true, id: Number(existing.enquiry_id), deviceCount: 0 };
-          const created = db.prepare(`INSERT INTO enquiries(message,status,source,sender_name,sender_phone,sender_jid) VALUES(?,'new','whatsapp_business',?,?,?)`).run(parsed.message, parsed.senderName || null, parsed.senderPhone || null, parsed.senderJid || null);
+          const created = db.prepare(`INSERT INTO enquiries(message,status,source,sender_name,sender_phone,sender_jid,whatsapp_instance) VALUES(?,'new','whatsapp_business',?,?,?,?,?)`)
+            .run(parsed.message, parsed.senderName || null, parsed.senderPhone || null, parsed.senderJid || null, instance);
           const enquiryId = Number(created.lastInsertRowid);
           const devices = db.prepare('SELECT device_id FROM enquiry_devices WHERE active = 1').all();
           const addAlarm = db.prepare('INSERT OR IGNORE INTO enquiry_alarms(enquiry_id,device_id) VALUES(?,?)');
           for (const device of devices) addAlarm.run(enquiryId, device.device_id);
           db.prepare('INSERT INTO whatsapp_webhook_events(event_id,enquiry_id) VALUES(?,?)').run(eventId, enquiryId);
-          if (typeof writeAudit === 'function') writeAudit(null, 'enquiry.created', 'enquiry', enquiryId, { source: 'whatsapp_business' });
+          if (typeof writeAudit === 'function') writeAudit(null, 'enquiry.created', 'enquiry', enquiryId, { source: 'whatsapp_business', whatsapp_instance: instance });
           return { duplicate: false, id: enquiryId, deviceCount: devices.length };
         }).immediate();
 

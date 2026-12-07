@@ -36,7 +36,7 @@ app.use((req, res, next) => {
 });
 const smallJsonParser = express.json({ limit: '20kb' });
 // Media uploads use their own larger, tightly capped JSON parser below.
-app.use((req, res, next) => req.path === '/api/admin/media/upload' ? next() : smallJsonParser(req, res, next));
+app.use((req, res, next) => (req.path === '/api/admin/media/upload' || req.path === '/webhook/whatsapp') ? next() : smallJsonParser(req, res, next));
 app.use(express.urlencoded({ extended: false }));
 
 if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 64) {

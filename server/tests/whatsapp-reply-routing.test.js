@@ -107,3 +107,17 @@ test('WhatsApp-origin enquiry without its saved receiving instance is not sent v
   assert.equal(res.payload.code, 'WHATSAPP_RECEIVING_INSTANCE_MISSING');
   assert.equal(route.getSent(), null);
 });
+
+
+test('legacy default instance remains allowed alongside a separate multi-instance allowlist', () => {
+  const env = {
+    EVOLUTION_API_URL: 'https://evolution.example.test',
+    EVOLUTION_API_KEY: 'test-key',
+    EVOLUTION_INSTANCE: 'legacy-default',
+    EVOLUTION_INSTANCES: 'business-account,second-account'
+  };
+  assert.equal(getEvolutionConfig(env, 'legacy-default').instance, 'legacy-default');
+  assert.equal(getEvolutionConfig(env, 'business-account').instance, 'business-account');
+  assert.equal(getEvolutionConfig(env, 'second-account').instance, 'second-account');
+  assert.equal(getEvolutionConfig(env, 'unknown-account'), null);
+});

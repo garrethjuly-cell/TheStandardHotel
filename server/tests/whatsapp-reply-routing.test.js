@@ -83,8 +83,7 @@ test('WhatsApp reply route uses the stored receiving instance', async () => {
   const route = makeReplyRoute({ delivery: { sent: true }, expectedInstance: 'business-account' });
   const req = { params: { id: '9' }, body: { message: 'Hello guest' }, session: { staff: { id: 2, username: 'reception' } } };
   const res = { code: 200, payload: null, set() { return this; }, status(code) { this.code = code; return this; }, json(payload) { this.payload = payload; return this; } };
-  await route.handlers[1](req, res, () => {});
-  await route.handlers[2](req, res);
+  await route.handlers[1](req, res);
   assert.equal(res.payload.sent, true);
   assert.equal(route.getSent().instance, 'business-account');
 });

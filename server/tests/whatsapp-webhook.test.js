@@ -60,6 +60,17 @@ test('incoming plain text extraction supports Evolution nested wrappers and send
   assert.equal(parsed.senderName, 'Guest');
 });
 
+test('Evolution envelope sender supplies phone when message JID is a WhatsApp LID', () => {
+  const parsed = extractMessage({
+    key: { id: 'lid-envelope-1', fromMe: false, remoteJid: '123456789012345@lid' },
+    pushName: 'Guest',
+    message: { conversation: '  Please book a table  ' }
+  }, '263771234567@s.whatsapp.net');
+  assert.equal(parsed.message, 'Please book a table');
+  assert.equal(parsed.senderPhone, '263771234567');
+  assert.equal(parsed.senderName, 'Guest');
+});
+
 test('webhook record normalizer accepts object, array and nested messages forms', () => {
   const record = { key: { id: 'id' }, message: { conversation: 'Hi' } };
   assert.deepEqual(getWebhookRecords(record), [record]);

@@ -61,22 +61,7 @@ function makeReplyRoute({ delivery, expectedInstance }) {
     sent = args;
     return delivery;
   });
-  return {
-    invoke: async () => {
-      const req = { params: { id: '9' }, body: { message: 'Hello guest' }, session: { staff: { id: 2, username: 'reception' } } };
-      const res = {
-        code: 200, payload: null,
-        set() { return this; },
-        status(code) { this.code = code; return this; },
-        json(payload) { this.payload = payload; return this; }
-      };
-      await handlers[1](req, res, () => {});
-      await handlers[1] === undefined;
-      return res;
-    },
-    getSent: () => sent,
-    handlers
-  };
+  return { getSent: () => sent, handlers };
 }
 
 test('WhatsApp reply route uses the stored receiving instance', async () => {
@@ -95,8 +80,7 @@ test('WhatsApp direct-send failure does not hand off to the WhatsApp app', async
   });
   const req = { params: { id: '9' }, body: { message: 'Hello guest' }, session: { staff: { id: 2, username: 'reception' } } };
   const res = { code: 200, payload: null, set() { return this; }, status(code) { this.code = code; return this; }, json(payload) { this.payload = payload; return this; } };
-  await route.handlers[1](req, res, () => {});
-  await route.handlers[2](req, res);
+  await route.handlers[1](req, res);
   assert.equal(res.code, 502);
   assert.equal(res.payload.code, 'WHATSAPP_DIRECT_DELIVERY_UNAVAILABLE');
   assert.equal(Object.hasOwn(res.payload, 'fallback_url'), false);

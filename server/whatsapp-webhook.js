@@ -24,7 +24,7 @@ function unwrapMessage(message) {
   return current;
 }
 
-function extractMessage(data) {
+function extractMessage(data, envelopeSender = null) {
   const key = data && data.key;
   if (!key || key.fromMe === true || String(key.fromMe).toLowerCase() === 'true') return null;
   const remoteJid = String(key.remoteJid || '');
@@ -40,7 +40,11 @@ function extractMessage(data) {
     || message.templateButtonReplyMessage?.selectedDisplayText;
   const body = typeof text === 'string' ? text.trim() : '';
   if (!body) return null;
-  const phoneCandidates = [key.senderPn, data.senderPn, key.remoteJidAlt, data.remoteJidAlt, remoteJid];
+  const phoneCandidates = [
+    key.senderPn, key.remoteJidAlt, key.participantPn, key.participant,
+    data.senderPn, data.remoteJidAlt, data.sender, data.participant,
+    envelopeSender, remoteJid
+  ];
   let senderPhone = null;
   for (const candidate of phoneCandidates) {
     if (typeof candidate !== 'string' || !candidate.trim() || /@(lid|g\.us|broadcast)$/i.test(candidate.trim())) continue;
@@ -154,7 +158,7 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
 
     const outcomes = [];
     for (const record of records) {
-      const parsed = extractMessage(record);
+      const parsed = extractMessage(record, req.body?.sender || req.body?.data?.sender || null);
       if (!parsed) {
         // Do not log message text, sender identifiers, or the raw provider payload.
         const key = record?.key;

@@ -15,14 +15,25 @@ function applyEnquiryAccountabilityMigration(db) {
     ensureColumn(db, 'enquiries', 'sender_phone', 'TEXT');
     ensureColumn(db, 'enquiries', 'sender_email', 'TEXT');
     ensureColumn(db, 'enquiries', 'sender_jid', 'TEXT');
-    // Records which Baileys/Evolution account received this message. Additive only:
-    // existing enquiries remain valid and continue to use EVOLUTION_INSTANCE fallback.
     ensureColumn(db, 'enquiries', 'whatsapp_instance', 'TEXT');
+    // Preserve the original provider timestamp independently of webhook receipt time.
+    ensureColumn(db, 'enquiries', 'whatsapp_message_timestamp', 'INTEGER');
+    ensureColumn(db, 'enquiries', 'whatsapp_message_at', 'TEXT');
+    ensureColumn(db, 'enquiries', 'whatsapp_message_at_harare', 'TEXT');
     ensureColumn(db, 'enquiries', 'acknowledged_at', 'TEXT');
     ensureColumn(db, 'enquiries', 'acknowledged_by_staff_id', 'INTEGER REFERENCES staff(id) ON DELETE SET NULL');
     ensureColumn(db, 'enquiries', 'acknowledged_by_username', 'TEXT');
     ensureColumn(db, 'enquiry_alarms', 'dismissed_by_username', 'TEXT');
+    // Evolution/Baileys contacts events are used to resolve a saved phone contact name.
     db.exec(`
+      CREATE TABLE IF NOT EXISTS whatsapp_contacts (
+        instance TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        contact_name TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(instance, phone)
+      );
+      CREATE INDEX IF NOT EXISTS idx_whatsapp_contacts_phone ON whatsapp_contacts(phone);
       CREATE INDEX IF NOT EXISTS idx_enquiry_alarms_enquiry_dismissed
         ON enquiry_alarms(enquiry_id, dismissed_at);
       CREATE INDEX IF NOT EXISTS idx_enquiry_alarms_device_dismissed

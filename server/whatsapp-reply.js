@@ -22,6 +22,8 @@ function getEvolutionConfig(env = process.env, requestedInstance = null) {
   const defaultInstance = legacyDefault || configuredInstances[0] || '';
   const wantedInstance = String(requestedInstance || defaultInstance).trim();
   if (!baseUrl || !apiKey || !wantedInstance) return null;
+  // A WhatsApp-origin reply must never silently fall back to another linked account.
+  if (requestedInstance && (!configuredInstances.length || !configuredInstances.includes(wantedInstance))) return null;
   if (configuredInstances.length && !configuredInstances.includes(wantedInstance)) return null;
   let parsed;
   try { parsed = new URL(baseUrl); } catch { return null; }
@@ -74,9 +76,11 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
         return res.status(422).json({ success: false, error: 'This enquiry does not have a valid WhatsApp reply destination.' });
       }
       if (!phone) return res.status(422).json({ success: false, error: 'This enquiry has no valid international WhatsApp phone number.' });
-
       if (enquiry.status === 'resolved' || isEnquiryReplyClosed(db, id)) {
         return res.status(409).json({ success: false, error: 'This enquiry has already been replied to or resolved. Further replies are closed.', code: 'ENQUIRY_REPLY_CLOSED' });
+      }
+      if (isWhatsAppBusiness && !String(enquiry.whatsapp_instance || '').trim()) {
+        return res.status(503).json({ success: false, sent: false, code: 'WHATSAPP_RECEIVING_INSTANCE_MISSING', error: 'The receiving WhatsApp account was not saved with this enquiry. No reply was sent.' });
       }
 
       // For WhatsApp-origin enquiries, send through the same Baileys instance that

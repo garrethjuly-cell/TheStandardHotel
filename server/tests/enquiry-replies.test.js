@@ -161,13 +161,13 @@ test('WhatsApp reply is blocked when enquiry is resolved', async () => {
   assert.equal(res.body.code, 'ENQUIRY_REPLY_CLOSED');
 });
 
-test('WhatsApp fallback draft does not close the enquiry before it is sent', async () => {
+test('website reply delivery failure never creates a WhatsApp app hand-off and leaves enquiry open', async () => {
   const h = harness({ id: 18, source: 'website', sender_phone: '+263771234567' });
   let attempts = 0;
   installWhatsAppReply(h.app, h.db, h.requireRole, h.writeAudit, async () => {
     attempts += 1;
     return attempts === 1
-      ? { sent: false, fallbackUrl: 'https://wa.me/263771234567?text=Draft' }
+      ? { sent: false, fallbackUrl: 'https://wa.me/263771234567?text=Draft', reason: 'API unavailable' }
       : { sent: true };
   });
   const first = h.response();
@@ -175,8 +175,10 @@ test('WhatsApp fallback draft does not close the enquiry before it is sent', asy
     params: { id: '18' }, body: { message: 'Draft only' },
     session: { staff: { id: 2, username: 'reception' } }
   }, first);
+  assert.equal(first.statusCode, 502);
   assert.equal(first.body.sent, false);
-  assert.equal(first.body.delivery, 'whatsapp_app_fallback');
+  assert.equal(first.body.code, 'WHATSAPP_DIRECT_DELIVERY_UNAVAILABLE');
+  assert.equal(Object.hasOwn(first.body, 'fallback_url'), false);
   const second = h.response();
   await h.routes['/api/staff/enquiries/:id/reply']({
     params: { id: '18' }, body: { message: 'Actually sent' },

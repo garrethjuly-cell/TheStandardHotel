@@ -112,3 +112,18 @@ test('staff replies and their Evolution phone echoes remain one message with sta
     assert.equal(outgoing[0].staff_id, 1);
   } finally { db.close(); }
 });
+
+test('backfill is idempotent for enquiries without a phone number across server restarts', () => {
+  const db = makeDb();
+  try {
+    const enquiryId = Number(db.prepare('INSERT INTO enquiries(message,source,sender_name) VALUES(?,?,?)')
+      .run('Guest did not provide a phone', 'website', 'Walk-in Guest').lastInsertRowid);
+    applyConversationMigration(db);
+    const first = db.prepare('SELECT conversation_id FROM enquiries WHERE id=?').get(enquiryId).conversation_id;
+    applyConversationMigration(db);
+    const second = db.prepare('SELECT conversation_id FROM enquiries WHERE id=?').get(enquiryId).conversation_id;
+    assert.equal(second, first);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM enquiry_conversations').get().count, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM enquiry_messages WHERE enquiry_id=?').get(enquiryId).count, 1);
+  } finally { db.close(); }
+});

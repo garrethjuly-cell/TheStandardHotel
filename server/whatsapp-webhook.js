@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const express = require('express');
 const { applyEnquiryAccountabilityMigration } = require('./enquiry-accountability-migration');
 const { normalizeE164Phone } = require('./phone-normalization');
+const { applyConversationMigration, appendIncomingMessage, appendManualWhatsAppMessage } = require('./enquiry-conversations');
 
 function safeBearerMatch(header, expected) {
   if (typeof header !== 'string' || typeof expected !== 'string' || !expected) return false;
@@ -61,9 +62,10 @@ function phoneFromCandidate(candidate) {
   return normalizeE164Phone('+' + digits);
 }
 
-function extractMessage(data, envelopeSender = null) {
+function extractMessage(data, envelopeSender = null, includeOutbound = false) {
   const key = data && data.key;
-  if (!key || key.fromMe === true || String(key.fromMe).toLowerCase() === 'true') return null;
+  const fromMe = Boolean(key && (key.fromMe === true || String(key.fromMe).toLowerCase() === 'true'));
+  if (!key || (fromMe && !includeOutbound)) return null;
   const remoteJid = String(key.remoteJid || '');
   if (!remoteJid || /@(g\.us|broadcast|newsletter)$/i.test(remoteJid) || remoteJid === 'status@broadcast') return null;
   const message = unwrapMessage(data.message);
@@ -79,7 +81,12 @@ function extractMessage(data, envelopeSender = null) {
   const body = typeof text === 'string' ? text.trim() : '';
   if (!body.trim()) return null;
 
-  const phoneCandidates = [
+  // For messages sent by the hotel phone, remoteJid is the guest recipient.
+  // Do not mistake senderPn (the hotel's own number) for the guest contact.
+  const phoneCandidates = fromMe ? [
+    key.remoteJidAlt, remoteJid, data.remoteJidAlt, data.recipient,
+    data.remoteJid, envelopeSender
+  ] : [
     key.senderPn, key.remoteJidAlt, key.participantPn, key.participant,
     data.senderPn, data.remoteJidAlt, data.sender, data.participant,
     envelopeSender, remoteJid
@@ -102,7 +109,8 @@ function extractMessage(data, envelopeSender = null) {
     ).trim().slice(0, 160) || null,
     senderJid: remoteJid.slice(0, 200),
     message: body.slice(0, 8000),
-    timestamp
+    timestamp,
+    direction: fromMe ? 'outgoing' : 'incoming'
   };
 }
 
@@ -183,6 +191,7 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
     CREATE INDEX IF NOT EXISTS idx_enquiry_devices_staff ON enquiry_devices(staff_id, active);
   `);
   applyEnquiryAccountabilityMigration(db);
+  applyConversationMigration(db);
 
   const webhookJson = express.json({ limit: '1mb', strict: true });
   function webhookParserError(error, req, res, next) {
@@ -247,7 +256,7 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
 
     const outcomes = [];
     for (const record of records) {
-      const parsed = extractMessage(record, record?.sender || req.body?.sender || req.body?.data?.sender || null);
+      const parsed = extractMessage(record, record?.sender || req.body?.sender || req.body?.data?.sender || null, true);
       if (!parsed) {
         const key = record?.key;
         const remoteJid = String(key?.remoteJid || '');
@@ -258,13 +267,40 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
         continue;
       }
       if (!parsed.eventId) {
-        console.warn('[WhatsApp webhook] Inbound text message missing provider event ID; not saved to avoid duplicate enquiries.');
+        console.warn('[WhatsApp webhook] Message missing provider event ID; not saved to avoid duplicates.');
         outcomes.push({ accepted: false, reason: 'Missing message event ID.' });
         continue;
       }
 
       const eventId = (instance + ':' + parsed.eventId).slice(0, 300);
       try {
+        if (parsed.direction === 'outgoing') {
+          const outgoing = db.transaction(() => {
+            const existing = db.prepare('SELECT enquiry_id FROM whatsapp_webhook_events WHERE event_id = ?').get(eventId);
+            if (existing) return { duplicate: true, saved: true, enquiryId: Number(existing.enquiry_id) };
+            const saved = appendManualWhatsAppMessage(db, {
+              phone: parsed.senderPhone,
+              body: parsed.message,
+              providerMessageId: eventId,
+              providerTimestamp: parsed.timestamp,
+              sentAtHarare: formatHarareTimestamp(parsed.timestamp)
+            });
+            if (!saved.saved) return saved;
+            db.prepare('INSERT INTO whatsapp_webhook_events(event_id,enquiry_id) VALUES(?,?)').run(eventId, saved.enquiryId);
+            return { ...saved, duplicate: Boolean(saved.duplicate) };
+          }).immediate();
+          if (outgoing.saved) {
+            console.info('[WhatsApp webhook] Recorded manual hotel-phone reply:', {
+              instance, duplicate: outgoing.duplicate, hasOriginalTimestamp: Boolean(parsed.timestamp)
+            });
+            outcomes.push({ accepted: true, outgoing: true, duplicate: outgoing.duplicate, enquiryId: outgoing.enquiryId });
+          } else {
+            console.info('[WhatsApp webhook] Outgoing phone message not attached:', outgoing.reason || 'no matching conversation');
+            outcomes.push({ accepted: false, outgoing: true, reason: 'No matching guest conversation.' });
+          }
+          continue;
+        }
+
         const result = db.transaction(() => {
           const existing = db.prepare('SELECT enquiry_id FROM whatsapp_webhook_events WHERE event_id = ?').get(eventId);
           if (existing) return { duplicate: true, id: Number(existing.enquiry_id), deviceCount: 0 };
@@ -284,6 +320,12 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
             parsed.timestamp, messageAt, messageAtHarare
           );
           const enquiryId = Number(created.lastInsertRowid);
+          const conversation = appendIncomingMessage(db, {
+            enquiryId, phone: parsed.senderPhone, displayName: senderName,
+            channel: 'whatsapp_business', body: parsed.message,
+            providerMessageId: eventId, providerTimestamp: parsed.timestamp,
+            sentAt: messageAt, sentAtHarare: messageAtHarare
+          });
           const devices = db.prepare('SELECT device_id FROM enquiry_devices WHERE active = 1').all();
           const addAlarm = db.prepare('INSERT OR IGNORE INTO enquiry_alarms(enquiry_id,device_id) VALUES(?,?)');
           for (const device of devices) addAlarm.run(enquiryId, device.device_id);
@@ -292,7 +334,7 @@ function installWhatsAppWebhook(app, db, sendEnquiryNotifications, writeAudit) {
             source: 'whatsapp_business', whatsapp_instance: instance,
             has_sender_phone: Boolean(parsed.senderPhone), has_original_timestamp: Boolean(parsed.timestamp)
           });
-          return { duplicate: false, id: enquiryId, deviceCount: devices.length, senderName, senderPhone: parsed.senderPhone };
+          return { duplicate: false, id: enquiryId, conversationId: conversation.conversationId, deviceCount: devices.length, senderName, senderPhone: parsed.senderPhone };
         }).immediate();
 
         if (!result.duplicate) {

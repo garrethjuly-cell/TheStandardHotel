@@ -17,6 +17,7 @@ const { installWhatsAppWebhook } = require('./whatsapp-webhook');
 const { installWhatsAppReply } = require('./whatsapp-reply');
 const { installEmailReply } = require('./email-reply');
 const { normalizeE164Phone } = require('./phone-normalization');
+const { appendIncomingMessage } = require('./enquiry-conversations');
 const { installWhatsAppPresence } = require('./whatsapp-presence');
 
 const app = express();
@@ -1633,6 +1634,10 @@ app.post('/api/public/enquiries', enquiryPublicRateLimit, async (req, res) => {
       `).run(cleanMessage, senderName, senderPhone, senderEmail);
 
       const enquiryId = Number(result.lastInsertRowid);
+      appendIncomingMessage(db, {
+        enquiryId, phone: senderPhone, displayName: senderName,
+        channel: 'website', body: cleanMessage, sentAt: new Date().toISOString()
+      });
 
       // Record the event without logging guest message or contact details.
       // This audit write shares the enquiry transaction.
@@ -1848,7 +1853,7 @@ app.get(
     }
 
     const enquiry = db.prepare(`
-      SELECT e.id, e.message, e.sender_name, e.sender_phone, e.sender_email, e.sender_jid, e.whatsapp_instance, e.status, e.source, e.created_at, e.updated_at,
+      SELECT e.id, e.conversation_id, e.message, e.sender_name, e.sender_phone, e.sender_email, e.sender_jid, e.whatsapp_instance, e.status, e.source, e.created_at, e.updated_at,
         e.whatsapp_message_timestamp, e.whatsapp_message_at, e.whatsapp_message_at_harare,
         e.acknowledged_at, e.acknowledged_by_staff_id,
         COALESCE(e.acknowledged_by_username, ack_staff.username) AS acknowledged_by_username
@@ -1896,12 +1901,82 @@ app.get(
       return { id: row.id, action: row.action, staff_username: row.staff_username || null, created_at: row.created_at, details };
     });
 
+    const messages = db.prepare(`
+      SELECT m.id, m.enquiry_id, m.direction, m.channel, m.body, m.sender_label,
+        m.staff_id, COALESCE(m.staff_username, s.username) AS staff_username,
+        m.provider_timestamp, m.sent_at, m.sent_at_harare
+      FROM enquiry_messages m
+      LEFT JOIN staff s ON s.id = m.staff_id
+      WHERE m.conversation_id = COALESCE(?, (SELECT conversation_id FROM enquiries WHERE id=?))
+      ORDER BY m.sent_at ASC, m.id ASC
+    `).all(enquiry.conversation_id || null, id);
+
     return res.json({
       success: true,
       enquiry,
       alarms,
-      history: historyRows
+      history: historyRows,
+      messages
     });
+  }
+);
+
+// Conversation inbox: one row per phone number, with every enquiry retained as
+// its own numbered record inside the conversation.
+app.get('/api/staff/conversations',
+  requireRole('developer', 'administrator', 'reception', 'read_only'),
+  (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const conversations = db.prepare(`
+        SELECT c.id, c.phone, c.display_name, c.updated_at,
+          (SELECT e.id FROM enquiries e WHERE e.conversation_id=c.id ORDER BY e.id DESC LIMIT 1) AS latest_enquiry_id,
+          (SELECT e.status FROM enquiries e WHERE e.conversation_id=c.id ORDER BY e.id DESC LIMIT 1) AS status,
+          (SELECT m.body FROM enquiry_messages m WHERE m.conversation_id=c.id ORDER BY m.sent_at DESC,m.id DESC LIMIT 1) AS latest_message,
+          (SELECT m.direction FROM enquiry_messages m WHERE m.conversation_id=c.id ORDER BY m.sent_at DESC,m.id DESC LIMIT 1) AS latest_direction,
+          (SELECT m.sent_at FROM enquiry_messages m WHERE m.conversation_id=c.id ORDER BY m.sent_at DESC,m.id DESC LIMIT 1) AS latest_message_at,
+          (SELECT COUNT(*) FROM enquiries e WHERE e.conversation_id=c.id) AS enquiry_count
+        FROM enquiry_conversations c
+        WHERE EXISTS (SELECT 1 FROM enquiries e WHERE e.conversation_id=c.id)
+        ORDER BY c.updated_at DESC, c.id DESC
+        LIMIT 300
+      `).all();
+      return res.json({ success: true, conversations });
+    } catch (error) {
+      console.error('Conversation inbox failed:', error.message);
+      return res.status(500).json({ success: false, error: 'Unable to load conversations.' });
+    }
+  }
+);
+
+app.get('/api/staff/conversations/:id',
+  requireRole('developer', 'administrator', 'reception', 'read_only'),
+  (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ success: false, error: 'Invalid conversation ID.' });
+    try {
+      const conversation = db.prepare('SELECT id, phone, display_name, created_at, updated_at FROM enquiry_conversations WHERE id=?').get(id);
+      if (!conversation) return res.status(404).json({ success: false, error: 'Conversation not found.' });
+      const enquiries = db.prepare(`
+        SELECT id, message, status, source, sender_name, sender_phone, sender_email, created_at, updated_at,
+          whatsapp_message_timestamp, whatsapp_message_at, whatsapp_message_at_harare
+        FROM enquiries WHERE conversation_id=? ORDER BY id ASC
+      `).all(id);
+      const messages = db.prepare(`
+        SELECT m.id, m.enquiry_id, m.direction, m.channel, m.body, m.sender_label,
+          m.staff_id, COALESCE(m.staff_username, s.username) AS staff_username,
+          m.provider_timestamp, m.sent_at, m.sent_at_harare
+        FROM enquiry_messages m
+        LEFT JOIN staff s ON s.id=m.staff_id
+        WHERE m.conversation_id=?
+        ORDER BY m.sent_at ASC, m.id ASC
+      `).all(id);
+      return res.json({ success: true, conversation, enquiries, messages });
+    } catch (error) {
+      console.error('Conversation detail failed:', error.message);
+      return res.status(500).json({ success: false, error: 'Unable to load this conversation.' });
+    }
   }
 );
 

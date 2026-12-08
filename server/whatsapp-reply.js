@@ -2,6 +2,7 @@
 
 const { isEnquiryReplyClosed } = require('./reply-eligibility');
 const { normalizeE164Phone, toWhatsAppDigits } = require('./phone-normalization');
+const { appendOutgoingMessage } = require('./enquiry-conversations');
 
 function normalizeWhatsAppPhone(value) {
   return toWhatsAppDigits(value);
@@ -47,7 +48,10 @@ async function sendEvolutionText({ phone, message, instance = null, env = proces
       }
     );
     if (!response.ok) return { sent: false, reason: 'Evolution API returned HTTP ' + response.status + '.' };
-    return { sent: true };
+    let responseBody = null;
+    try { responseBody = await response.json(); } catch { /* Evolution may return an empty success body. */ }
+    const providerMessageId = responseBody?.key?.id || responseBody?.message?.key?.id || responseBody?.data?.key?.id || null;
+    return { sent: true, providerMessageId: providerMessageId ? (config.instance + ':' + String(providerMessageId)).slice(0, 300) : null };
   } catch (error) {
     return { sent: false, reason: error?.name === 'TimeoutError' ? 'Evolution API request timed out.' : 'Evolution API could not be reached.' };
   }
@@ -62,7 +66,7 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
     if (!message || message.length > 4000) return res.status(400).json({ success: false, error: 'Reply must contain 1 to 4000 characters.' });
 
     try {
-      const enquiry = db.prepare('SELECT id, source, sender_phone, status, whatsapp_instance FROM enquiries WHERE id = ?').get(id);
+      const enquiry = db.prepare('SELECT id, source, sender_phone, status, whatsapp_instance, conversation_id, sender_name FROM enquiries WHERE id = ?').get(id);
       if (!enquiry) return res.status(404).json({ success: false, error: 'Enquiry not found.' });
       const phone = normalizeE164Phone(enquiry.sender_phone || '');
       const isWebsiteContact = enquiry.source === 'website' && Boolean(phone);
@@ -91,7 +95,20 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
             actor_username: req.session.staff.username, channel: 'evolution_api', message_length: message.length, reply_text: message
           });
         } catch (auditError) { console.error('[WhatsApp reply] Audit write failed:', auditError.message); }
-        return res.json({ success: true, sent: true, delivery: 'evolution_api' });
+        let timelineMessage = null;
+        try {
+          timelineMessage = appendOutgoingMessage(db, {
+            enquiryId: id, phone, channel: 'whatsapp_business', body: message,
+            senderLabel: req.session.staff.username,
+            staffId: req.session.staff.id,
+            staffUsername: req.session.staff.username,
+            providerMessageId: delivery.providerMessageId || null,
+            sentAt: new Date().toISOString()
+          });
+        } catch (timelineError) {
+          console.error('[WhatsApp reply] Delivered reply could not be added to the conversation timeline:', timelineError.message);
+        }
+        return res.json({ success: true, sent: true, delivery: 'evolution_api', timelineSaved: Boolean(timelineMessage), message: timelineMessage });
       }
 
       // Every reply must be delivered by the hotel's Evolution/Baileys account.

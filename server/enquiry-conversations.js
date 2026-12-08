@@ -39,7 +39,7 @@ function applyConversationMigration(db) {
   `);
   ensureColumn(db, 'enquiries', 'conversation_id', 'INTEGER REFERENCES enquiry_conversations(id)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_enquiries_conversation ON enquiries(conversation_id, id)');
-  const rows = db.prepare(`SELECT id, message, source, sender_phone, sender_name, created_at,
+  const rows = db.prepare(`SELECT id, conversation_id, message, source, sender_phone, sender_name, created_at,
     whatsapp_message_timestamp, whatsapp_message_at, whatsapp_message_at_harare
     FROM enquiries ORDER BY id ASC`).all();
   const findConversation = db.prepare('SELECT id FROM enquiry_conversations WHERE phone = ?');
@@ -56,14 +56,16 @@ function applyConversationMigration(db) {
     for (const row of rows) {
       const channel = row.source === 'whatsapp_business' ? 'whatsapp_business' : 'website';
       const phone = normalizeE164Phone(row.sender_phone || '');
-      let conversation;
-      if (phone) {
+      let conversation = row.conversation_id
+        ? db.prepare('SELECT id FROM enquiry_conversations WHERE id=?').get(row.conversation_id)
+        : null;
+      if (!conversation && phone) {
         conversation = findConversation.get(phone);
         if (!conversation) {
           const created = createConversation.run(phone, row.sender_name || null);
           conversation = { id: Number(created.lastInsertRowid) };
         }
-      } else {
+      } else if (!conversation) {
         const created = createPrivateConversation.run(row.sender_name || null);
         conversation = { id: Number(created.lastInsertRowid) };
       }

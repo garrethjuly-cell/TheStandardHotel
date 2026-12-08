@@ -20,7 +20,11 @@ function makeDb() {
       sender_phone TEXT,
       sender_name TEXT,
       status TEXT NOT NULL DEFAULT 'new',
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      whatsapp_message_timestamp INTEGER,
+      whatsapp_message_at TEXT,
+      whatsapp_message_at_harare TEXT,
+      conversation_id INTEGER
     );
   `);
   applyConversationMigration(db);

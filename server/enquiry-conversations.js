@@ -38,13 +38,14 @@ function applyConversationMigration(db) {
       ON enquiry_messages(channel, provider_message_id) WHERE provider_message_id IS NOT NULL;
   `);
   ensureColumn(db, 'enquiries', 'conversation_id', 'INTEGER REFERENCES enquiry_conversations(id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_enquiries_conversation ON enquiries(conversation_id, id)');
   const rows = db.prepare(`SELECT id, message, source, sender_phone, sender_name, created_at,
     whatsapp_message_timestamp, whatsapp_message_at, whatsapp_message_at_harare
     FROM enquiries ORDER BY id ASC`).all();
   const findConversation = db.prepare('SELECT id FROM enquiry_conversations WHERE phone = ?');
   const createConversation = db.prepare('INSERT INTO enquiry_conversations(phone,display_name) VALUES(?,?)');
   const createPrivateConversation = db.prepare('INSERT INTO enquiry_conversations(phone,display_name) VALUES(NULL,?)');
-  const updateConversation = db.prepare('UPDATE enquiry_conversations SET display_name=COALESCE(display_name,?), updated_at=CURRENT_TIMESTAMP WHERE id=?');
+  const updateConversation = db.prepare('UPDATE enquiry_conversations SET display_name=COALESCE(display_name,?) WHERE id=?');
   const updateEnquiry = db.prepare('UPDATE enquiries SET conversation_id=? WHERE id=?');
   const existingMessage = db.prepare('SELECT id FROM enquiry_messages WHERE enquiry_id=? AND direction=? AND channel=?');
   const insertMessage = db.prepare(`INSERT INTO enquiry_messages(

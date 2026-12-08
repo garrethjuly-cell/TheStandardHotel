@@ -51,7 +51,7 @@ async function sendEvolutionText({ phone, message, instance = null, env = proces
     let responseBody = null;
     try { responseBody = await response.json(); } catch { /* Evolution may return an empty success body. */ }
     const providerMessageId = responseBody?.key?.id || responseBody?.message?.key?.id || responseBody?.data?.key?.id || null;
-    return { sent: true, providerMessageId: providerMessageId ? String(providerMessageId).slice(0, 300) : null };
+    return { sent: true, providerMessageId: providerMessageId ? (config.instance + ':' + String(providerMessageId)).slice(0, 300) : null };
   } catch (error) {
     return { sent: false, reason: error?.name === 'TimeoutError' ? 'Evolution API request timed out.' : 'Evolution API could not be reached.' };
   }

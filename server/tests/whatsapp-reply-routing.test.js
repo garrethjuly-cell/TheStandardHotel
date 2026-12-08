@@ -42,7 +42,7 @@ test('direct Evolution send uses the exact instance saved on the enquiry', async
   assert.equal(requestedBody.text, 'Thank you for contacting us.');
 });
 
-function makeReplyRoute({ delivery, expectedInstance }) {
+function makeReplyRoute({ delivery, expectedInstance, source = 'whatsapp_business' }) {
   let handlers = null;
   const app = { post: (path, ...items) => { if (path === '/api/staff/enquiries/:id/reply') handlers = items; } };
   const db = {
@@ -51,7 +51,7 @@ function makeReplyRoute({ delivery, expectedInstance }) {
         return { get: () => ({ status: 'new', has_confirmed_reply: 0 }) };
       }
       if (sql.includes('SELECT id, source, sender_phone')) {
-        return { get: () => ({ id: 9, source: 'whatsapp_business', sender_phone: '+263771234567', status: 'new', whatsapp_instance: expectedInstance }) };
+        return { get: () => ({ id: 9, source, sender_phone: '+263771234567', status: 'new', whatsapp_instance: expectedInstance }) };
       }
       throw new Error('Unexpected SQL in reply route test: ' + sql);
     }
@@ -120,4 +120,20 @@ test('legacy default instance remains allowed alongside a separate multi-instanc
   assert.equal(getEvolutionConfig(env, 'business-account').instance, 'business-account');
   assert.equal(getEvolutionConfig(env, 'second-account').instance, 'second-account');
   assert.equal(getEvolutionConfig(env, 'unknown-account'), null);
+});
+
+
+test('website enquiry reply uses the configured hotel default and never hands off to WhatsApp app', async () => {
+  const route = makeReplyRoute({
+    delivery: { sent: false, reason: 'Evolution API could not be reached.' },
+    expectedInstance: null,
+    source: 'website'
+  });
+  const req = { params: { id: '9' }, body: { message: 'Hello website guest' }, session: { staff: { id: 2, username: 'reception' } } };
+  const res = { code: 200, payload: null, set() { return this; }, status(code) { this.code = code; return this; }, json(payload) { this.payload = payload; return this; } };
+  await route.handlers[1](req, res);
+  assert.equal(res.code, 502);
+  assert.equal(res.payload.code, 'WHATSAPP_DIRECT_DELIVERY_UNAVAILABLE');
+  assert.equal(Object.hasOwn(res.payload, 'fallback_url'), false);
+  assert.equal(route.getSent().instance, null);
 });

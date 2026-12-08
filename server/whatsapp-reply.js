@@ -7,12 +7,6 @@ function normalizeWhatsAppPhone(value) {
   return toWhatsAppDigits(value);
 }
 
-function buildWhatsAppFallbackUrl(phone, message) {
-  const normalized = normalizeWhatsAppPhone(phone);
-  if (!normalized) return null;
-  return 'https://wa.me/' + normalized + '?text=' + encodeURIComponent(message);
-}
-
 function getEvolutionConfig(env = process.env, requestedInstance = null) {
   const baseUrl = String(env.EVOLUTION_API_URL || '').trim().replace(/\/+$/, '');
   const apiKey = String(env.EVOLUTION_API_KEY || '').trim();
@@ -35,13 +29,12 @@ function getEvolutionConfig(env = process.env, requestedInstance = null) {
 
 async function sendEvolutionText({ phone, message, instance = null, env = process.env, fetchImpl = global.fetch }) {
   const normalizedPhone = normalizeWhatsAppPhone(phone);
-  const fallbackUrl = buildWhatsAppFallbackUrl(phone, message);
-  if (!normalizedPhone || !fallbackUrl) {
-    return { sent: false, fallbackUrl: null, reason: 'A valid international WhatsApp phone number is not available.' };
+  if (!normalizedPhone) {
+    return { sent: false, reason: 'A valid international WhatsApp phone number is not available.' };
   }
   const config = getEvolutionConfig(env, instance);
-  if (!config) return { sent: false, fallbackUrl, reason: 'Evolution outbound API is not fully configured for the receiving WhatsApp account.' };
-  if (typeof fetchImpl !== 'function') return { sent: false, fallbackUrl, reason: 'Server HTTP client is unavailable.' };
+  if (!config) return { sent: false, reason: 'Evolution outbound API is not fully configured for the receiving WhatsApp account.' };
+  if (typeof fetchImpl !== 'function') return { sent: false, reason: 'Server HTTP client is unavailable.' };
 
   try {
     const response = await fetchImpl(
@@ -53,10 +46,10 @@ async function sendEvolutionText({ phone, message, instance = null, env = proces
         signal: AbortSignal.timeout(15000)
       }
     );
-    if (!response.ok) return { sent: false, fallbackUrl, reason: 'Evolution API returned HTTP ' + response.status + '.' };
-    return { sent: true, fallbackUrl: null };
+    if (!response.ok) return { sent: false, reason: 'Evolution API returned HTTP ' + response.status + '.' };
+    return { sent: true };
   } catch (error) {
-    return { sent: false, fallbackUrl, reason: error?.name === 'TimeoutError' ? 'Evolution API request timed out.' : 'Evolution API could not be reached.' };
+    return { sent: false, reason: error?.name === 'TimeoutError' ? 'Evolution API request timed out.' : 'Evolution API could not be reached.' };
   }
 }
 
@@ -85,8 +78,8 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
         return res.status(503).json({ success: false, sent: false, code: 'WHATSAPP_RECEIVING_INSTANCE_MISSING', error: 'The receiving WhatsApp account was not saved with this enquiry. No reply was sent.' });
       }
 
-      // For WhatsApp-origin enquiries, send through the same Baileys instance that
-      // received the guest message. Website enquiries retain the legacy default.
+      // WhatsApp-origin enquiries use their exact receiving instance. Website
+      // enquiries use the explicitly configured hotel default Evolution instance.
       const delivery = await sendText({
         phone,
         message,
@@ -101,22 +94,14 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
         return res.json({ success: true, sent: true, delivery: 'evolution_api' });
       }
 
-      // API-linked WhatsApp enquiries must stay inside the Android reception app.
-      // Do not hand them off to wa.me; leave the enquiry open and the draft intact.
-      if (isWhatsAppBusiness) {
-        return res.status(502).json({
-          success: false,
-          sent: false,
-          code: 'WHATSAPP_DIRECT_DELIVERY_UNAVAILABLE',
-          error: delivery.reason || 'The receiving WhatsApp account could not send this reply. No message was sent; your enquiry remains open.'
-        });
-      }
-
-      if (!delivery.fallbackUrl) return res.status(422).json({ success: false, error: delivery.reason || 'No valid WhatsApp contact is available.' });
-      try {
-        writeAudit(req.session.staff.id, 'enquiry.whatsapp_reply_handoff', 'enquiry', id, { channel: 'whatsapp_app_fallback', message_length: message.length });
-      } catch (auditError) { console.error('[WhatsApp reply] Audit write failed:', auditError.message); }
-      return res.json({ success: true, sent: false, delivery: 'whatsapp_app_fallback', fallback_url: delivery.fallbackUrl, message: 'Evolution delivery was unavailable. Continue in WhatsApp and tap Send.' });
+      // Every reply must be delivered by the hotel's Evolution/Baileys account.
+      // Never redirect staff to a personal WhatsApp app or mark a hand-off as sent.
+      return res.status(502).json({
+        success: false,
+        sent: false,
+        code: 'WHATSAPP_DIRECT_DELIVERY_UNAVAILABLE',
+        error: delivery.reason || 'The hotel WhatsApp Business account could not send this reply. No message was sent; the enquiry remains open.'
+      });
     } catch (error) {
       console.error('[WhatsApp reply] Failed:', error.code || error.message);
       return res.status(500).json({ success: false, error: 'Unable to process this WhatsApp reply.' });
@@ -124,4 +109,4 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
   });
 }
 
-module.exports = { normalizeWhatsAppPhone, normalizeE164Phone, buildWhatsAppFallbackUrl, getEvolutionConfig, sendEvolutionText, installWhatsAppReply };
+module.exports = { normalizeWhatsAppPhone, normalizeE164Phone, getEvolutionConfig, sendEvolutionText, installWhatsAppReply };

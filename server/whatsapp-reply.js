@@ -7,12 +7,6 @@ function normalizeWhatsAppPhone(value) {
   return toWhatsAppDigits(value);
 }
 
-function buildWhatsAppFallbackUrl(phone, message) {
-  const normalized = normalizeWhatsAppPhone(phone);
-  if (!normalized) return null;
-  return 'https://wa.me/' + normalized + '?text=' + encodeURIComponent(message);
-}
-
 function getEvolutionConfig(env = process.env, requestedInstance = null) {
   const baseUrl = String(env.EVOLUTION_API_URL || '').trim().replace(/\/+$/, '');
   const apiKey = String(env.EVOLUTION_API_KEY || '').trim();
@@ -115,4 +109,4 @@ function installWhatsAppReply(app, db, requireRole, writeAudit, sendText = sendE
   });
 }
 
-module.exports = { normalizeWhatsAppPhone, normalizeE164Phone, buildWhatsAppFallbackUrl, getEvolutionConfig, sendEvolutionText, installWhatsAppReply };
+module.exports = { normalizeWhatsAppPhone, normalizeE164Phone, getEvolutionConfig, sendEvolutionText, installWhatsAppReply };

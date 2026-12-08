@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('../sqlite-adapter');
 const {
-  applyConversationMigration, appendIncomingMessage, appendManualWhatsAppMessage
+  applyConversationMigration, appendIncomingMessage, appendOutgoingMessage, appendManualWhatsAppMessage
 } = require('../enquiry-conversations');
 
 function makeDb() {
@@ -78,5 +78,33 @@ test('manual hotel phone reply is stored with exact text, original timestamp and
     });
     assert.equal(duplicate.duplicate, true);
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM enquiry_messages WHERE direction=\'outgoing\'').get().count, 1);
+  } finally { db.close(); }
+});
+
+test('staff replies and their Evolution phone echoes remain one message with staff attribution', () => {
+  const db = makeDb();
+  try {
+    const enquiryId = Number(db.prepare('INSERT INTO enquiries(message,source,sender_phone,sender_name) VALUES(?,?,?,?)')
+      .run('Can you confirm?', 'whatsapp_business', '+263771234567', 'Guest').lastInsertRowid);
+    appendIncomingMessage(db, {
+      enquiryId, phone: '+263771234567', displayName: 'Guest',
+      channel: 'whatsapp_business', body: 'Can you confirm?', providerMessageId: 'inbound-echo-test'
+    });
+    const manualFirst = appendManualWhatsAppMessage(db, {
+      phone: '+263771234567', body: 'Yes, confirmed.',
+      providerMessageId: 'main-account:echo-1', providerTimestamp: 1796688600
+    });
+    assert.equal(manualFirst.saved, true);
+    appendOutgoingMessage(db, {
+      enquiryId, phone: '+263771234567', channel: 'whatsapp_business',
+      body: 'Yes, confirmed.', senderLabel: 'reception-a',
+      staffId: 1, staffUsername: 'reception-a',
+      providerMessageId: 'main-account:echo-1',
+      sentAt: '2026-12-08T00:10:00.000Z'
+    });
+    const outgoing = db.prepare("SELECT * FROM enquiry_messages WHERE direction='outgoing'").all();
+    assert.equal(outgoing.length, 1);
+    assert.equal(outgoing[0].sender_label, 'reception-a');
+    assert.equal(outgoing[0].staff_id, 1);
   } finally { db.close(); }
 });

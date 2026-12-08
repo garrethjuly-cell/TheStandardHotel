@@ -51,7 +51,7 @@ function makeReplyRoute({ delivery, expectedInstance, source = 'whatsapp_busines
         return { get: () => ({ status: 'new', has_confirmed_reply: 0 }) };
       }
       if (sql.includes('SELECT id, source, sender_phone')) {
-        return { get: () => ({ id: 9, source: 'whatsapp_business', sender_phone: '+263771234567', status: 'new', whatsapp_instance: expectedInstance }) };
+        return { get: () => ({ id: 9, source, sender_phone: '+263771234567', status: 'new', whatsapp_instance: expectedInstance }) };
       }
       throw new Error('Unexpected SQL in reply route test: ' + sql);
     }

@@ -118,8 +118,14 @@ function appendOutgoingMessage(db, { enquiryId, phone, channel = 'whatsapp_busin
   if (!enquiry?.conversation_id) db.prepare('UPDATE enquiries SET conversation_id=? WHERE id=?').run(conversationId, enquiryId);
 
   if (providerMessageId) {
-    const exact = db.prepare('SELECT id FROM enquiry_messages WHERE channel=? AND provider_message_id=?').get(channel, providerMessageId);
-    if (exact) return { conversationId, messageId: Number(exact.id), reused: true };
+    const exact = db.prepare('SELECT id, sender_label, staff_id FROM enquiry_messages WHERE channel=? AND provider_message_id=?').get(channel, providerMessageId);
+    if (exact) {
+      if (staffId != null && exact.staff_id == null && exact.sender_label === 'Main Hotel WhatsApp Business Phone') {
+        db.prepare(`UPDATE enquiry_messages SET sender_label=?, staff_id=?, staff_username=? WHERE id=?`)
+          .run(senderLabel, staffId, staffUsername, exact.id);
+      }
+      return { conversationId, messageId: Number(exact.id), reused: true };
+    }
   }
 
   // Evolution may echo a send before the API request has returned. If that
